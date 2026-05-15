@@ -106,6 +106,7 @@ import dev.langchain4j.service.AiServiceContext;
 import dev.langchain4j.service.AiServiceTokenStream;
 import dev.langchain4j.service.AiServiceTokenStreamParameters;
 import dev.langchain4j.service.Result;
+import dev.langchain4j.service.TokenStream;
 import dev.langchain4j.service.output.ServiceOutputParser;
 import dev.langchain4j.service.tool.BeforeToolExecution;
 import dev.langchain4j.service.tool.ToolErrorHandlerResult;
@@ -213,12 +214,17 @@ public class AiServiceMethodImplementationSupport {
                 .timestampNow()
                 .build();
 
+        ChatHistoryRecorder recorder = newRecorder(context, invocationContext);
+
         // TODO: add validation
         try {
-            var result = doImplement(createInfo, invocationContext, context);
+            var result = doImplement(createInfo, invocationContext, context, recorder);
 
             return result;
         } catch (Exception e) {
+            if (recorder != null) {
+                recorder.failed(e);
+            }
 
             // New firing
             context.eventListenerRegistrar.fireEvent(
@@ -231,22 +237,42 @@ public class AiServiceMethodImplementationSupport {
         }
     }
 
+    private static ChatHistoryRecorder newRecorder(QuarkusAiServiceContext context, InvocationContext invocationContext) {
+        return context.chatHistoryStore == null ? null : new ChatHistoryRecorder(context.chatHistoryStore, invocationContext);
+    }
+
     private static Object doImplement(AiServiceMethodCreateInfo methodCreateInfo, InvocationContext invocationContext,
-            QuarkusAiServiceContext context) {
+            QuarkusAiServiceContext context, ChatHistoryRecorder recorder) {
         if (TypeUtil.isMultiOrFlowPublisher(methodCreateInfo.getReturnType())
                 && !BlockingOperationControl.isBlockingAllowed()) {
             // this a special case where we can't block, so we need to delegate the to a worker pool
             // as so many of the things done in LangChain4j are blocking
-            return Multi.createFrom().deferred(
-                    () -> ((Multi<?>) doImplement0(methodCreateInfo, invocationContext, context)))
-                    .runSubscriptionOn(createExecutor());
+            return Multi.createFrom().deferred(new Supplier<Multi<?>>() {
+                @Override
+                public Multi<?> get() {
+                    ChatHistoryRecorder subscriptionRecorder = newRecorder(context, invocationContext);
+                    try {
+                        Multi<?> multi = (Multi<?>) doImplement0(methodCreateInfo, invocationContext, context,
+                                subscriptionRecorder);
+                        if (subscriptionRecorder != null) {
+                            multi = subscriptionRecorder.recordFailure(multi);
+                        }
+                        return multi;
+                    } catch (RuntimeException e) {
+                        if (subscriptionRecorder != null) {
+                            subscriptionRecorder.failed(e);
+                        }
+                        throw e;
+                    }
+                }
+            }).runSubscriptionOn(createExecutor());
         } else {
-            return doImplement0(methodCreateInfo, invocationContext, context);
+            return doImplement0(methodCreateInfo, invocationContext, context, recorder);
         }
     }
 
     private static Object doImplement0(AiServiceMethodCreateInfo methodCreateInfo, InvocationContext invocationContext,
-            QuarkusAiServiceContext context) {
+            QuarkusAiServiceContext context, ChatHistoryRecorder recorder) {
         boolean isRunningOnWorkerThread = !Context.isOnEventLoopThread();
         Object[] methodArgs = invocationContext.methodArguments().toArray(Object[]::new);
         Object memoryId = invocationContext.chatMemoryId();
@@ -270,6 +296,11 @@ public class AiServiceMethodImplementationSupport {
         boolean supportsJsonSchema = supportsJsonSchema(context, methodCreateInfo, methodArgs);
 
         UserMessage userMessage = prepareUserMessage(context, methodCreateInfo, methodArgs, supportsJsonSchema);
+
+        if (recorder != null && userMessage != null) {
+            recorder.userMessage(userMessage);
+        }
+
         Map<String, Object> templateVariables = getTemplateVariables(methodArgs, methodCreateInfo.getUserMessageInfo());
 
         Type returnType = methodCreateInfo.getReturnType();
@@ -278,9 +309,10 @@ public class AiServiceMethodImplementationSupport {
         final boolean isStringMulti = (isMulti && returnType instanceof ParameterizedType
                 && TypeUtil.isTypeOf(((ParameterizedType) returnType).getActualTypeArguments()[0], String.class));
         if (TypeUtil.isImage(returnType) || TypeUtil.isResultImage(returnType)) {
-            return doImplementGenerateImage(methodCreateInfo, context, invocationContext, systemMessage, userMessage, memoryId,
-                    returnType,
-                    templateVariables);
+            Object image = doImplementGenerateImage(methodCreateInfo, context, invocationContext, systemMessage,
+                    userMessage, memoryId, returnType, templateVariables);
+            recordCompleted(recorder, null);
+            return image;
         }
 
         // New firing
@@ -456,7 +488,11 @@ public class AiServiceMethodImplementationSupport {
                                     .aiServiceListenerRegistrar(context.eventListenerRegistrar)
                                     .build())
                     .build();
-            return new AiServiceTokenStream(aiServiceTokenStreamParams);
+            TokenStream tokenStream = new AiServiceTokenStream(aiServiceTokenStreamParams);
+            if (recorder != null) {
+                tokenStream = new RecordingTokenStream(tokenStream, recorder);
+            }
+            return tokenStream;
         }
 
         var actualAugmentationResult = augmentationResult;
@@ -505,9 +541,15 @@ public class AiServiceMethodImplementationSupport {
                         });
             }
 
-            return stream.plug(m -> ResponseAugmenterSupport.apply(m, methodCreateInfo,
+            if (recorder != null) {
+                stream = recorder.attach(stream);
+            }
+
+            stream = stream.plug(m -> ResponseAugmenterSupport.apply(m, methodCreateInfo,
                     new ResponseAugmenterParams(actualUserMessage, chatMemory, actualAugmentationResult,
                             methodCreateInfo.getUserMessageTemplate(), templateVariables)));
+
+            return stream;
         }
 
         Future<Moderation> moderationFuture = triggerModerationIfNeeded(context, methodCreateInfo, messagesToSend);
@@ -665,6 +707,9 @@ public class AiServiceMethodImplementationSupport {
                     // The tool deliberately ended the conversation turn, so this is a success path: persist the
                     // messages added during the tool loop and report completion, exactly like the Result<T> path below.
                     committableChatMemory.commit();
+                    if (recorder != null) {
+                        recorder.completed(null);
+                    }
                     context.eventListenerRegistrar.fireEvent(
                             AiServiceCompletedEvent.builder()
                                     .invocationContext(invocationContext)
@@ -683,6 +728,11 @@ public class AiServiceMethodImplementationSupport {
                         .intermediateResponses(intermediateResponses)
                         .finalResponse(finalResponse)
                         .build();
+
+                if (recorder != null) {
+                    String toolTurnText = finalResponse.aiMessage().text();
+                    recorder.completed(toolTurnText == null || toolTurnText.isBlank() ? null : toolTurnText);
+                }
 
                 context.eventListenerRegistrar.fireEvent(
                         AiServiceCompletedEvent.builder()
@@ -780,6 +830,8 @@ public class AiServiceMethodImplementationSupport {
         // everything worked as expected so let's commit the messages
         committableChatMemory.commit();
 
+        String recordedAgentText = response.aiMessage().text();
+
         var responseAugmenterParam = new ResponseAugmenterParams(userMessage, committableChatMemory, augmentationResult,
                 userMessageTemplate, templateVariables);
 
@@ -790,7 +842,10 @@ public class AiServiceMethodImplementationSupport {
                             .result(guardrailResult)
                             .build());
 
-            return ResponseAugmenterSupport.invoke(guardrailResult, methodCreateInfo, responseAugmenterParam);
+            Object augmentedGuardrailResult = ResponseAugmenterSupport.invoke(guardrailResult, methodCreateInfo,
+                    responseAugmenterParam);
+            recordCompleted(recorder, recordedAgentText);
+            return augmentedGuardrailResult;
         }
 
         response = ChatResponse.builder().aiMessage(response.aiMessage()).metadata(response.metadata()).build();
@@ -802,6 +857,7 @@ public class AiServiceMethodImplementationSupport {
                     response,
                     TypeUtil.resultTypeParam((ParameterizedType) returnType));
             parsedResponse = ResponseAugmenterSupport.invoke(parsedResponse, methodCreateInfo, responseAugmenterParam);
+            recordCompleted(recorder, recordedAgentText);
             var result = Result.builder()
                     .content(parsedResponse)
                     .tokenUsage(tokenUsageAccumulator)
@@ -824,6 +880,7 @@ public class AiServiceMethodImplementationSupport {
         var augmentedResponse = ResponseAugmenterSupport.invoke(
                 SERVICE_OUTPUT_PARSER.parse(response, returnType),
                 methodCreateInfo, responseAugmenterParam);
+        recordCompleted(recorder, recordedAgentText);
 
         context.eventListenerRegistrar.fireEvent(
                 AiServiceCompletedEvent.builder()
@@ -832,6 +889,12 @@ public class AiServiceMethodImplementationSupport {
                         .build());
 
         return augmentedResponse;
+    }
+
+    private static void recordCompleted(ChatHistoryRecorder recorder, String agentText) {
+        if (recorder != null) {
+            recorder.completed(agentText);
+        }
     }
 
     private static boolean resolvesToType(Object o, Type returnType) {

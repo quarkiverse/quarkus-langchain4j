@@ -25,6 +25,7 @@ import dev.langchain4j.service.tool.ToolExecutionErrorHandler;
 import dev.langchain4j.service.tool.ToolProvider;
 import dev.langchain4j.service.tool.search.ToolSearchService;
 import dev.langchain4j.service.tool.search.ToolSearchStrategy;
+import io.quarkiverse.langchain4j.ChatHistoryStore;
 import io.quarkiverse.langchain4j.DefaultToolExecutionErrorHandler;
 import io.quarkiverse.langchain4j.ModelName;
 import io.quarkiverse.langchain4j.RegisterAiService;
@@ -423,6 +424,11 @@ public class AiServicesRecorder {
 
                     aiServiceContext.dispatchTokenStreamToolExecution(
                             metadata.get(info.serviceClassName()).methodMap().values());
+
+                    if (info.recordChatHistory()) {
+                        aiServiceContext.chatHistoryStore = creationalContext
+                                .getInjectedReference(ChatHistoryStore.class);
+                    }
 
                     return aiServiceContext;
                 } catch (ClassNotFoundException e) {
