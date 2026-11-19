@@ -1,6 +1,7 @@
 package io.quarkiverse.langchain4j.infinispan;
 
 import static dev.langchain4j.internal.Utils.randomUUID;
+import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 import static dev.langchain4j.internal.ValidationUtils.ensureTrue;
 import static java.util.Collections.singletonList;
 import static java.util.stream.Collectors.toList;
@@ -68,6 +69,7 @@ public class InfinispanEmbeddingStore implements EmbeddingStore<TextSegment> {
         } else {
             this.remoteCache = cacheManager.getCache(schema.getCacheName());
         }
+        ensureNotNull(this.remoteCache, schema.getCacheName());
     }
 
     @Override
