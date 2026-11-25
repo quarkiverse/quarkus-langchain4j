@@ -24,9 +24,14 @@ public record BaselineComparison(List<SampleDifference> differences, List<String
         double advisoryDifference, Optional<String> incompatibility) {
 
     /**
-     * z value of a two-sided 95% confidence interval under the normal approximation.
+     * The 97.5th percentile of Student's t-distribution for 1 to 30 degrees of freedom, which bounds a two-sided 95%
+     * confidence interval. With the few samples evaluations usually have, the normal value of 1.96 would make the
+     * interval much too narrow.
      */
-    private static final double Z_95 = 1.96;
+    private static final double[] T_975 = { 12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228,
+            2.201, 2.179, 2.160, 2.145, 2.131, 2.120, 2.110, 2.101, 2.093, 2.086, 2.080, 2.074, 2.069, 2.064, 2.060,
+            2.056, 2.052, 2.048, 2.045, 2.042 };
+    private static final double Z_975 = 1.959964;
 
     public BaselineComparison {
         differences = List.copyOf(differences);
@@ -74,10 +79,14 @@ public record BaselineComparison(List<SampleDifference> differences, List<String
     }
 
     /**
-     * @return the 95% confidence interval of the mean difference, in points
+     * The 95% confidence interval of the mean difference, from Student's t-distribution with one degree of freedom
+     * less than the number of paired samples. With fewer than two paired samples there is no spread to estimate, and
+     * the interval is the mean itself.
+     *
+     * @return the interval, in points, clamped to {@code [-100.0, 100.0]}
      */
     public EvaluationReport.Interval confidenceInterval() {
-        double margin = Z_95 * standardError();
+        double margin = differences.size() < 2 ? 0.0 : t975(differences.size() - 1) * standardError();
         return new EvaluationReport.Interval(Math.max(-100.0, meanDifference() - margin),
                 Math.min(100.0, meanDifference() + margin));
     }
@@ -87,6 +96,18 @@ public record BaselineComparison(List<SampleDifference> differences, List<String
      */
     public List<SampleDifference> regressions() {
         return differences.stream().filter(d -> d.difference() < 0).toList();
+    }
+
+    /**
+     * The table up to 30 degrees of freedom, then the Cornish-Fisher expansion, within 0.001 of the exact value there.
+     */
+    private static double t975(int degreesOfFreedom) {
+        if (degreesOfFreedom <= T_975.length) {
+            return T_975[degreesOfFreedom - 1];
+        }
+        double z = Z_975;
+        double df = degreesOfFreedom;
+        return z + (z * z * z + z) / (4 * df) + (5 * Math.pow(z, 5) + 16 * z * z * z + 3 * z) / (96 * df * df);
     }
 
     private double[] differenceValues() {

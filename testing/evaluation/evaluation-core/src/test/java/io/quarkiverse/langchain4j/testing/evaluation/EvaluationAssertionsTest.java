@@ -405,9 +405,8 @@ class EvaluationAssertionsTest {
             logger.removeHandler(handler);
         }
 
-        org.assertj.core.api.Assertions.assertThat(warnings).singleElement().asString()
-                .contains("advisory")
-                .contains("dropped by 100.00 points");
+        org.assertj.core.api.Assertions.assertThat(warnings).filteredOn(w -> w.contains("advisory")).singleElement()
+                .asString().contains("dropped by 100.00 points");
     }
 
     @Test
@@ -445,7 +444,7 @@ class EvaluationAssertionsTest {
             logger.removeHandler(handler);
         }
 
-        org.assertj.core.api.Assertions.assertThat(warnings).isEmpty();
+        org.assertj.core.api.Assertions.assertThat(warnings).noneMatch(w -> w.contains("advisory"));
     }
 
     private static String reviewHint(FileBaselineStore store, String id) {
@@ -762,6 +761,98 @@ class EvaluationAssertionsTest {
         assertThat(advisoryOnly).isNotWorseThanBaseline(store, Optional.empty(), 5.0);
 
         assertStatus(store, id, "unchanged");
+    }
+
+    /**
+     * Four samples, two trials each, all passing except the given number of evaluations of sample A.
+     */
+    private static EvaluationReport<String> fourSamplesTwoTrials(int failedEvaluationsOfA) {
+        List<Scorer.EvaluationResult<String>> results = new java.util.ArrayList<>();
+        for (String name : List.of("A", "B", "C", "D")) {
+            // one sample per name: each trial evaluates the same sample
+            EvaluationSample<String> sample = sample(name);
+            for (int trial = 0; trial < 2; trial++) {
+                boolean passed = !name.equals("A") || trial >= failedEvaluationsOfA;
+                results.add(Scorer.EvaluationResult.fromCompletedEvaluation(sample, "x",
+                        EvaluationResult.fromBoolean(passed)));
+            }
+        }
+        return new EvaluationReport<>(results, 2);
+    }
+
+    private static List<String> warningsOf(Runnable assertion) {
+        List<String> warnings = new java.util.concurrent.CopyOnWriteArrayList<>();
+        java.util.logging.Logger logger = java.util.logging.Logger.getLogger(EvaluationReportAssert.class.getName());
+        java.util.logging.Handler handler = new java.util.logging.Handler() {
+            @Override
+            public void publish(java.util.logging.LogRecord record) {
+                if (record.getLevel().intValue() >= java.util.logging.Level.WARNING.intValue()) {
+                    warnings.add(new java.util.logging.SimpleFormatter().formatMessage(record));
+                }
+            }
+
+            @Override
+            public void flush() {
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        logger.addHandler(handler);
+        try {
+            assertion.run();
+        } finally {
+            logger.removeHandler(handler);
+        }
+        return warnings;
+    }
+
+    @Test
+    void isNotWorseThanBaseline_saysWhenTheDropMayBeNoise(@TempDir Path tempDir) {
+        // one of eight evaluations flips: as likely noise as a regression with four samples of two trials
+        FileBaselineStore store = FileBaselineStore.conventional(tempDir);
+        String id = idOf("isNotWorseThanBaseline_saysWhenTheDropMayBeNoise");
+        store.save(id, fourSamplesTwoTrials(0));
+
+        assertThatThrownBy(() -> assertThat(fourSamplesTwoTrials(1)).isNotWorseThanBaseline(store, Optional.empty(), 5.0))
+                .isInstanceOf(AssertionError.class)
+                // t-distribution with 3 degrees of freedom: -12.5 +/- 3.182 * 12.5
+                .hasMessageStartingWith("Expected the score not to drop by more than 5.00 points against the baseline, "
+                        + "but the mean per-sample difference is -12.50 points (95% CI: -52.28 to 27.28) over 4 "
+                        + "paired samples\n\nThe confidence interval includes no change, so this drop may be noise: one "
+                        + "evaluation changing its verdict moves the mean by 12.50 points. Rerun the test, or add samples "
+                        + "or trials, to tell a regression from noise.\n\nRegressed samples:\n  - A: 100.00% -> 50.00%");
+    }
+
+    @Test
+    void isNotWorseThanBaseline_aClearRegressionIsNotCalledNoise(@TempDir Path tempDir) {
+        FileBaselineStore store = FileBaselineStore.conventional(tempDir);
+        String id = idOf("isNotWorseThanBaseline_aClearRegressionIsNotCalledNoise");
+        store.save(id, reportOf(true, true));
+
+        assertThatThrownBy(() -> assertThat(reportOf(false, false)).isNotWorseThanBaseline(store, Optional.empty(), 5.0))
+                .isInstanceOf(AssertionError.class)
+                .hasMessageContaining("(95% CI: -100.00 to -100.00)")
+                .hasMessageNotContaining("may be noise");
+    }
+
+    @Test
+    void isNotWorseThanBaseline_warnsWhenOneEvaluationMovesTheMeanMoreThanTheTolerance(@TempDir Path tempDir) {
+        FileBaselineStore store = FileBaselineStore.conventional(tempDir);
+        store.save("small", fourSamplesTwoTrials(0));
+        // a second id, since one id can be asserted once per run
+        store.save("small2", fourSamplesTwoTrials(0));
+
+        List<String> warnings = warningsOf(
+                () -> assertThat(fourSamplesTwoTrials(0)).isNotWorseThanBaseline(store, Optional.of("small"), 5.0));
+
+        org.assertj.core.api.Assertions.assertThat(warnings).contains("One evaluation changing its verdict moves the "
+                + "mean per-sample score by 12.50 points, more than the tolerance of 5.00 points, so noise alone can fail "
+                + "this comparison: 4 paired samples with 2 evaluations each are too few. Add samples or trials.");
+        org.assertj.core.api.Assertions.assertThat(warningsOf(
+                () -> assertThat(fourSamplesTwoTrials(0)).isNotWorseThanBaseline(store, Optional.of("small2"), 20.0)))
+                .noneMatch(w -> w.startsWith("One evaluation"));
     }
 
     @Test

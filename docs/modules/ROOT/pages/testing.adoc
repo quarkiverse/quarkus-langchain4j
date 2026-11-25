@@ -814,10 +814,14 @@ baseline score from its current score, then averages those differences. Each pai
 The assertion fails when that mean is below the negative tolerance: with the default tolerance, -5.00 passes and
 -5.01 fails. Improvements in some samples can offset regressions in others, so inspect the per-sample results too.
 
-The reported 95% confidence interval uses a normal approximation based on the variation between the paired
-sample differences. It is diagnostic information and does not control pass/fail. A run can fail even when the
-interval includes zero. With fewer than two paired samples, the reported standard error is zero; this does not
-establish certainty about future model outputs.
+The reported 95% confidence interval uses Student's t-distribution over the paired sample differences, which keeps it
+honest with the few samples evaluations usually have. It is diagnostic information and does not control pass/fail.
+A run can fail even when the interval includes zero: in a small suite, a real regression of one sample looks the same
+as noise. The failure message then says that the drop may be noise, and how many points one evaluation changing its
+verdict moves the mean. When that step is larger than the tolerance, for instance 12.5 points with 4 samples of 2
+trials against the default 5, every comparison logs a warning: noise alone can fail such a test, and more samples or
+trials are the fix. With fewer than two paired samples, the reported standard error is zero and the interval is the
+mean itself; this does not establish certainty about future model outputs.
 
 // Generated from diagrams/evaluation-baseline-comparison.mmd. See "Regenerating diagrams" in docs/README.adoc.
 image::evaluation-baseline-comparison.svg[Baseline comparison,align="center"]

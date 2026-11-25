@@ -469,6 +469,15 @@ public class EvaluationReportAssert extends AbstractAssert<EvaluationReportAsser
                 comparison.removed(), Optional.empty(), OptionalDouble.of(comparison.advisoryDifference()));
     }
 
+    /**
+     * The number of blocking evaluations of the paired sample that has the fewest, 1 when nothing is paired.
+     */
+    private long fewestBlockingEvaluations(BaselineComparison comparison) {
+        Map<String, Long> blocking = actual.evaluations().stream().filter(e -> !e.advisory())
+                .collect(Collectors.groupingBy(e -> e.sample().name(), Collectors.counting()));
+        return comparison.differences().stream().mapToLong(d -> blocking.getOrDefault(d.name(), 1L)).min().orElse(1L);
+    }
+
     private static OptionalDouble score(Map<String, Double> scores, String name) {
         Double score = scores.get(name);
         return score == null ? OptionalDouble.empty() : OptionalDouble.of(score);
@@ -503,6 +512,16 @@ public class EvaluationReportAssert extends AbstractAssert<EvaluationReportAsser
     }
 
     private void checkRegression(BaselineComparison comparison, double tolerance, String trailer) {
+        int paired = comparison.differences().size();
+        long fewest = fewestBlockingEvaluations(comparison);
+        // how far one blocking evaluation changing its verdict moves the mean per-sample score, at most
+        OptionalDouble step = paired == 0 ? OptionalDouble.empty() : OptionalDouble.of(100.0 / (fewest * paired));
+        if (step.isPresent() && step.getAsDouble() > tolerance) {
+            LOG.warnf("One evaluation changing its verdict moves the mean per-sample score by %.2f points, more than "
+                    + "the tolerance of %.2f points, so noise alone can fail this comparison: %d paired samples with %d "
+                    + "evaluations each are too few. Add samples or trials.", step.getAsDouble(), tolerance, paired,
+                    fewest);
+        }
         if (comparison.advisoryDifference() < -tolerance) {
             LOG.warnf("The advisory evaluations dropped by %.2f points per sample against the baseline. They do not "
                     + "fail the test, but are worth a look in the report.", -comparison.advisoryDifference());
@@ -514,15 +533,22 @@ public class EvaluationReportAssert extends AbstractAssert<EvaluationReportAsser
                 regressions.append(String.format("  - %s: %.2f%% -> %.2f%%\n", regression.name(),
                         regression.baselineScore(), regression.currentScore()));
             }
+            // the drop exceeds the tolerance, but cannot be told from noise: the test still fails, and says so
+            String noise = comparison.confidenceInterval().high() >= 0 && step.isPresent()
+                    ? String.format("\n\nThe confidence interval includes no change, so this drop may be noise: one "
+                            + "evaluation changing its verdict moves the mean by %.2f points. Rerun the test, or add "
+                            + "samples or trials, to tell a regression from noise.", step.getAsDouble())
+                    : "";
             failWithMessage(
                     "Expected the score not to drop by more than %.2f points against the baseline, "
                             + "but the mean per-sample difference is %.2f points (95%% CI: %.2f to %.2f) "
-                            + "over %d paired samples\n\nRegressed samples:\n%s%s",
+                            + "over %d paired samples%s\n\nRegressed samples:\n%s%s",
                     tolerance,
                     comparison.meanDifference(),
                     comparison.confidenceInterval().low(),
                     comparison.confidenceInterval().high(),
                     comparison.differences().size(),
+                    noise,
                     regressions,
                     trailer);
         }

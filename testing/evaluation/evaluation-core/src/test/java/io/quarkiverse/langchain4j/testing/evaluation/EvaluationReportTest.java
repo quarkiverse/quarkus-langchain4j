@@ -270,8 +270,9 @@ class EvaluationReportTest {
         assertThat(comparison.meanDifference()).isEqualTo(-25.0);
         // sample variance of {0, -50, -50, 0} is 833.33, SE = sqrt(833.33 / 4) = 14.43
         assertThat(comparison.standardError()).isCloseTo(14.43, within(0.01));
-        assertThat(comparison.confidenceInterval().low()).isCloseTo(-53.29, within(0.01));
-        assertThat(comparison.confidenceInterval().high()).isCloseTo(3.29, within(0.01));
+        // t-distribution with 3 degrees of freedom, 3.182, rather than the normal 1.96: -25 +/- 45.93
+        assertThat(comparison.confidenceInterval().low()).isCloseTo(-70.93, within(0.01));
+        assertThat(comparison.confidenceInterval().high()).isCloseTo(20.93, within(0.01));
         assertThat(comparison.regressions()).extracting(BaselineComparison.SampleDifference::name)
                 .containsExactly("B", "C");
         assertThat(comparison.added()).containsExactly("E");
