@@ -733,6 +733,38 @@ class EvaluationAssertionsTest {
     }
 
     @Test
+    void isNotWorseThanBaseline_failsWhenNoSampleCanBePairedWithTheBaseline(@TempDir Path tempDir) throws IOException {
+        // the samples' source was recreated, so every sample has a new name: nothing would be checked
+        FileBaselineStore store = FileBaselineStore.conventional(tempDir);
+        String id = idOf("isNotWorseThanBaseline_failsWhenNoSampleCanBePairedWithTheBaseline");
+        store.save(id, reportOf(true, true));
+        EvaluationReport<String> renamed = new EvaluationReport<>(List.of(
+                Scorer.EvaluationResult.fromCompletedEvaluation(sample("X"), "x", EvaluationResult.fromBoolean(false)),
+                Scorer.EvaluationResult.fromCompletedEvaluation(sample("Y"), "x", EvaluationResult.fromBoolean(false))));
+
+        assertThatThrownBy(() -> assertThat(renamed).isNotWorseThanBaseline(store, Optional.empty(), 5.0))
+                .isInstanceOf(AssertionError.class)
+                .hasMessageStartingWith("Cannot compare " + id + " with its baseline: no sample of this run can be "
+                        + "paired with the baseline, for instance because the samples were renamed or their source was "
+                        + "recreated. Accept this run to make it the new baseline.");
+
+        assertStatus(store, id, "incompatible");
+    }
+
+    @Test
+    void isNotWorseThanBaseline_aRunWithOnlyAdvisoryEvaluationsStillPasses(@TempDir Path tempDir) throws IOException {
+        FileBaselineStore store = FileBaselineStore.conventional(tempDir);
+        String id = idOf("isNotWorseThanBaseline_aRunWithOnlyAdvisoryEvaluationsStillPasses");
+        EvaluationReport<String> advisoryOnly = new EvaluationReport<>(List.of(Scorer.EvaluationResult
+                .fromCompletedEvaluation(sample("J"), "x", EvaluationResult.fromBoolean(true), true)));
+        store.save(id, advisoryOnly);
+
+        assertThat(advisoryOnly).isNotWorseThanBaseline(store, Optional.empty(), 5.0);
+
+        assertStatus(store, id, "unchanged");
+    }
+
+    @Test
     void isNotWorseThanBaseline_failsWhenSameIdAssertedTwice(@TempDir Path tempDir) {
         FileBaselineStore store = FileBaselineStore.conventional(tempDir);
         store.save("twice", reportOf(true));

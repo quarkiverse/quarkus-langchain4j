@@ -361,17 +361,15 @@ class EvaluationReportTest {
     }
 
     @Test
-    void comparisonWithoutPairedSamplesShouldHaveNoDifference() {
+    void comparisonWithoutPairedSamplesIsIncompatible() {
         EvaluationSnapshot baseline = new EvaluationSnapshot(1, List.of(), List.of(record("X", true)));
         EvaluationReport<String> report = new EvaluationReport<>(List.of(evaluation("A", true)), 1);
 
         BaselineComparison comparison = report.compareWith(baseline);
 
+        assertThat(comparison.incompatibility()).contains("no sample of this run can be paired with the baseline, "
+                + "for instance because the samples were renamed or their source was recreated");
         assertThat(comparison.differences()).isEmpty();
-        assertThat(comparison.meanDifference()).isEqualTo(0.0);
-        assertThat(comparison.standardError()).isEqualTo(0.0);
-        assertThat(comparison.added()).containsExactly("A");
-        assertThat(comparison.removed()).containsExactly("X");
     }
 
     private static EvaluationSample<String> sample(String name) {

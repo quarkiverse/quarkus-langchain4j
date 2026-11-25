@@ -221,7 +221,8 @@ public class EvaluationReport<T> {
      * Compare this report with the baseline of a previous run, sample by sample.
      * <p>
      * When the baseline was produced with a different number of trials, or with different strategies (compared
-     * only if both sides know theirs), the runs are not comparable: the result then carries an
+     * only if both sides know theirs), or when this report has blocking evaluations but none of its samples is in the
+     * baseline with blocking evaluations too, the runs are not comparable: the result then carries an
      * {@link BaselineComparison#incompatibility()} and no differences.
      * </p>
      *
@@ -256,6 +257,11 @@ public class EvaluationReport<T> {
                 differences.add(new BaselineComparison.SampleDifference(name, baselineScores.get(name), score));
             }
         });
+        if (differences.isEmpty() && !currentScores.isEmpty()) {
+            // a run with blocking evaluations that pairs with nothing would pass without checking anything
+            return incompatible("no sample of this run can be paired with the baseline, for instance because the "
+                    + "samples were renamed or their source was recreated");
+        }
         // added and removed cover samples with advisory evaluations only too
         List<String> added = currentNames.stream().filter(name -> !baselineNames.contains(name)).toList();
         List<String> removed = baselineNames.stream().filter(name -> !currentNames.contains(name)).toList();

@@ -737,8 +737,12 @@ read, for instance after a merge conflict, is treated the same way, with the rea
 When evaluations end in an error rather than a verdict, for instance because the model provider refused the call,
 the failure message says how many, with the distinct errors, and a passing assertion logs the same as a warning.
 
-When no sample has blocking evaluations both in the run and in the baseline, for instance after every sample was
-renamed, the comparison checks nothing, and the assertion logs a warning.
+When the run has blocking evaluations but none of its samples can be paired with the baseline, for instance after
+every sample was renamed or their source, such as a dataset, was recreated, the comparison would check nothing. The
+test then fails with `Cannot compare <id> with its baseline: no sample of this run can be paired with the baseline,
+for instance because the samples were renamed or their source was recreated. Accept this run to make it the new
+baseline.`, and `review` shows the status `incompatible`. A run with advisory evaluations only has nothing to pair:
+it passes, and the assertion logs a warning that nothing was checked against the tolerance.
 
 Advisory evaluations are compared too but never fail the assertion. When their mean per-sample score drops by more than
 the tolerance, the assertion logs a warning, so a judge noticing something is visible even on a green run.
