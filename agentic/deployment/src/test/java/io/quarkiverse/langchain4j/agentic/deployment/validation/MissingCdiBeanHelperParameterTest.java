@@ -26,7 +26,7 @@ public class MissingCdiBeanHelperParameterTest {
             .setArchiveProducer(() -> ShrinkWrap.create(JavaArchive.class))
             .assertException(throwable -> Assertions.assertThat(throwable)
                     .hasStackTraceContaining("No CDI bean of type '" + NotABean.class.getName() + "'")
-                    .hasStackTraceContaining("parameter no.1 of method 'reached'"));
+                    .hasStackTraceContaining("parameter 'bean' of method 'reached'"));
 
     @Test
     public void test() {
