@@ -38,4 +38,72 @@ public class McpClientStreamableHttpTest {
                 .body(Matchers.equalTo("OK"));
     }
 
+    @Test
+    public void toolIconsAreListed() {
+        RestAssured.given()
+                .get("/tool-icons")
+                .then()
+                .assertThat()
+                .body(Matchers.equalTo(
+                        "src=https://example.com/icons/echo.png;mimeType=image/png;sizes=48x48,96x96"));
+    }
+
+    @Test
+    public void resourceIconsAreListed() {
+        RestAssured.given()
+                .get("/resource-icons")
+                .then()
+                .assertThat()
+                .body(Matchers.equalTo(
+                        "name=static-greeting;src=https://example.com/icons/echo.png;mimeType=image/png;sizes=48x48,96x96"));
+    }
+
+    @Test
+    public void resourceTemplateIconsAreListed() {
+        RestAssured.given()
+                .get("/resource-template-icons")
+                .then()
+                .assertThat()
+                .body(Matchers.equalTo(
+                        "uriTemplate=greeting://{name};src=https://example.com/icons/echo.png;mimeType=image/png;sizes=48x48,96x96"));
+    }
+
+    @Test
+    public void promptIconsAreListed() {
+        RestAssured.given()
+                .get("/prompt-icons")
+                .then()
+                .assertThat()
+                .body(Matchers.equalTo(
+                        "name=greet;src=https://example.com/icons/echo.png;mimeType=image/png;sizes=48x48,96x96"));
+    }
+
+    @Test
+    public void readResourceReturnsTextContents() {
+        RestAssured.given()
+                .get("/read-resource")
+                .then()
+                .assertThat()
+                .body(Matchers.equalTo("Hello from a static resource"));
+    }
+
+    @Test
+    public void getPromptReturnsRoleAndText() {
+        RestAssured.given()
+                .get("/get-prompt")
+                .then()
+                .assertThat()
+                .body(Matchers.equalTo("role=USER;text=Hello Ana"));
+    }
+
+    @Test
+    public void registryClientListsServers() {
+        RestAssured.given()
+                .get("/registry-servers")
+                .then()
+                .assertThat()
+                .body(Matchers.equalTo(
+                        "name=io.example/echo-server;version=1.2.3;repository=https://github.com/example/echo-server;latest=true"));
+    }
+
 }
