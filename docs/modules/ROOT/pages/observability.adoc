@@ -202,7 +202,7 @@ Each chat model span carries the token usage attributes of the GenAI semantic co
 * `gen_ai.usage.reasoning.output_tokens`: output tokens spent on reasoning
 
 The cache attributes come from the same `CacheTokenUsageExtractor` beans as the metrics. The reasoning attribute comes
-from `io.quarkiverse.langchain4j.runtime.listeners.ReasoningTokenUsageExtractor` beans; Gemini reports one. Gemini counts thinking tokens apart from the output
+from `io.quarkiverse.langchain4j.runtime.listeners.ReasoningTokenUsageExtractor` beans, through `ReasoningTokenUsageResolver`; Gemini reports one. Gemini counts thinking tokens apart from the output
 tokens, so for Gemini `gen_ai.usage.output_tokens` is the sum of both, while the `output` token metric and
 `ChatResponse#tokenUsage()` keep the output tokens without thinking.
 

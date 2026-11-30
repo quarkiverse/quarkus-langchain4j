@@ -41,18 +41,18 @@ public class SpanChatModelListener implements ChatModelListener {
     private final List<ChatModelSpanContributor> chatModelSpanContributors;
 
     private final CacheTokenUsageResolver cacheTokenUsageResolver;
-    private final List<ReasoningTokenUsageExtractor> reasoningTokenUsageExtractors;
+    private final ReasoningTokenUsageResolver reasoningTokenUsageResolver;
 
     @Inject
     public SpanChatModelListener(Tracer tracer, CostEstimatorService costEstimatorService,
             @All List<ChatModelSpanContributor> chatModelSpanContributors,
             CacheTokenUsageResolver cacheTokenUsageResolver,
-            @All List<ReasoningTokenUsageExtractor> reasoningTokenUsageExtractors) {
+            ReasoningTokenUsageResolver reasoningTokenUsageResolver) {
         this.tracer = tracer;
         this.costEstimatorService = costEstimatorService;
         this.chatModelSpanContributors = chatModelSpanContributors;
         this.cacheTokenUsageResolver = cacheTokenUsageResolver;
-        this.reasoningTokenUsageExtractors = reasoningTokenUsageExtractors;
+        this.reasoningTokenUsageResolver = reasoningTokenUsageResolver;
     }
 
     @Override
@@ -128,15 +128,12 @@ public class SpanChatModelListener implements ChatModelListener {
      * the reasoning tokens. The input token count is passed on as the provider reports it.
      */
     private void setTokenUsageAttributes(Span span, TokenUsage tokenUsage) {
-        Integer outputTokens = tokenUsage.outputTokenCount();
-        ReasoningTokenUsageExtractor reasoningExtractor = findReasoningTokenUsageExtractor(tokenUsage);
-        Integer reasoningTokens = reasoningExtractor != null ? reasoningExtractor.reasoningOutputTokens(tokenUsage) : null;
+        ReasoningTokenUsage reasoningTokenUsage = reasoningTokenUsageResolver.resolve(tokenUsage);
+        Integer reasoningTokens = reasoningTokenUsage.reasoningOutputTokens();
         if (reasoningTokens != null && reasoningTokens > 0) {
             span.setAttribute("gen_ai.usage.reasoning.output_tokens", reasoningTokens);
-            if (outputTokens != null && !reasoningExtractor.outputTokenCountIncludesReasoning()) {
-                outputTokens = outputTokens + reasoningTokens;
-            }
         }
+        Integer outputTokens = reasoningTokenUsage.totalOutputTokens(tokenUsage.outputTokenCount());
         if (outputTokens != null) {
             span.setAttribute("gen_ai.usage.output_tokens", outputTokens);
         }
@@ -152,15 +149,6 @@ public class SpanChatModelListener implements ChatModelListener {
         if (cacheCreationInputTokens != null && cacheCreationInputTokens > 0) {
             span.setAttribute("gen_ai.usage.cache_creation.input_tokens", cacheCreationInputTokens);
         }
-    }
-
-    private ReasoningTokenUsageExtractor findReasoningTokenUsageExtractor(TokenUsage tokenUsage) {
-        for (ReasoningTokenUsageExtractor extractor : reasoningTokenUsageExtractors) {
-            if (extractor.supports(tokenUsage)) {
-                return extractor;
-            }
-        }
-        return null;
     }
 
     private void safeCloseScope(Map<Object, Object> attributes) {
