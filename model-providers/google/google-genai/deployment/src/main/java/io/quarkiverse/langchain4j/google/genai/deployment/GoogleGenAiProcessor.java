@@ -26,7 +26,9 @@ import io.quarkiverse.langchain4j.deployment.items.EmbeddingModelProviderCandida
 import io.quarkiverse.langchain4j.deployment.items.SelectedChatModelProviderBuildItem;
 import io.quarkiverse.langchain4j.deployment.items.SelectedEmbeddingModelCandidateBuildItem;
 import io.quarkiverse.langchain4j.google.genai.runtime.GoogleGenAiRecorder;
+import io.quarkiverse.langchain4j.google.genai.runtime.GoogleGenAiTokenUsageExtractor;
 import io.quarkiverse.langchain4j.runtime.NamedConfigUtil;
+import io.quarkus.arc.deployment.AdditionalBeanBuildItem;
 import io.quarkus.arc.deployment.SyntheticBeanBuildItem;
 import io.quarkus.deployment.Capabilities;
 import io.quarkus.deployment.Capability;
@@ -58,6 +60,11 @@ public class GoogleGenAiProcessor {
     @BuildStep
     FeatureBuildItem feature() {
         return new FeatureBuildItem(FEATURE);
+    }
+
+    @BuildStep
+    AdditionalBeanBuildItem tokenUsageExtractor() {
+        return AdditionalBeanBuildItem.unremovableOf(GoogleGenAiTokenUsageExtractor.class);
     }
 
     @BuildStep
