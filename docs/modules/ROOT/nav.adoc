@@ -21,7 +21,6 @@
 * xref:guide-passing-image.adoc[Passing Images to Models]
 * xref:guide-generating-image.adoc[Generating Images]
 * xref:guide-streamed-responses.adoc[Using streamed responses]
-* xref:guide-semantic-compression.adoc[Compressing Chat History]
 // * xref:guide-agentic-patterns.adoc[Implementing Agentic patterns]
 // * xref:guide-structured-output.adoc[Returning structured data from a model]
 

@@ -1,5 +1,6 @@
 = Context Compaction
 :extensions: io.quarkiverse.langchain4j:quarkus-langchain4j-context-compaction
+:page-aliases: guide-semantic-compression.adoc
 
 include::./includes/attributes.adoc[]
 include::./includes/customization.adoc[]
