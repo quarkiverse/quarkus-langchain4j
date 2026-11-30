@@ -11,7 +11,7 @@ import io.smallrye.common.annotation.Experimental;
  */
 @Experimental("This feature is experimental and the API is subject to change")
 public abstract class AbstractTypeSupportingCacheTokenUsageExtractor<T extends TokenUsage>
-        implements CacheTokenUsageExtractor {
+        implements CacheTokenUsageExtractor<T> {
 
     private final Class<?> typeArg;
 

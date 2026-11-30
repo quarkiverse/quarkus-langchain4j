@@ -87,7 +87,7 @@ class CostEstimatorCacheCostTest {
     }
 
     @Singleton
-    static final class CacheAwareExtractor implements CacheTokenUsageExtractor {
+    static final class CacheAwareExtractor implements CacheTokenUsageExtractor<CacheAwareTokenUsage> {
 
         @Override
         public boolean supports(TokenUsage tokenUsage) {
@@ -95,8 +95,7 @@ class CostEstimatorCacheCostTest {
         }
 
         @Override
-        public CacheTokenUsage extract(TokenUsage tokenUsage) {
-            CacheAwareTokenUsage usage = (CacheAwareTokenUsage) tokenUsage;
+        public CacheTokenUsage extract(CacheAwareTokenUsage usage) {
             return new CacheTokenUsage(usage.cacheReadInputTokens(), usage.cacheCreationInputTokens());
         }
     }

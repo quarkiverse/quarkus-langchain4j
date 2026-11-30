@@ -65,7 +65,7 @@ class CacheTokenUsageResolverCdiTest {
     }
 
     @Singleton
-    static final class TestProviderCacheTokenUsageExtractor implements CacheTokenUsageExtractor {
+    static final class TestProviderCacheTokenUsageExtractor implements CacheTokenUsageExtractor<TestProviderTokenUsage> {
 
         @Override
         public boolean supports(TokenUsage tokenUsage) {
@@ -73,8 +73,7 @@ class CacheTokenUsageResolverCdiTest {
         }
 
         @Override
-        public CacheTokenUsage extract(TokenUsage tokenUsage) {
-            TestProviderTokenUsage usage = (TestProviderTokenUsage) tokenUsage;
+        public CacheTokenUsage extract(TestProviderTokenUsage usage) {
             return new CacheTokenUsage(usage.cacheReadInputTokens(), usage.cacheCreationInputTokens());
         }
     }

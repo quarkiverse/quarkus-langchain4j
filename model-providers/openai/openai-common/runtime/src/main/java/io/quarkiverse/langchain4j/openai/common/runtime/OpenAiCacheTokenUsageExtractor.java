@@ -3,7 +3,6 @@ package io.quarkiverse.langchain4j.openai.common.runtime;
 import jakarta.inject.Singleton;
 
 import dev.langchain4j.model.openai.OpenAiTokenUsage;
-import dev.langchain4j.model.output.TokenUsage;
 import io.quarkiverse.langchain4j.cost.AbstractTypeSupportingCacheTokenUsageExtractor;
 import io.quarkiverse.langchain4j.cost.CacheTokenUsage;
 
@@ -17,9 +16,8 @@ public class OpenAiCacheTokenUsageExtractor
         extends AbstractTypeSupportingCacheTokenUsageExtractor<OpenAiTokenUsage> {
 
     @Override
-    public CacheTokenUsage extract(TokenUsage tokenUsage) {
-        OpenAiTokenUsage openAiTokenUsage = (OpenAiTokenUsage) tokenUsage;
-        OpenAiTokenUsage.InputTokensDetails inputTokensDetails = openAiTokenUsage.inputTokensDetails();
+    public CacheTokenUsage extract(OpenAiTokenUsage tokenUsage) {
+        OpenAiTokenUsage.InputTokensDetails inputTokensDetails = tokenUsage.inputTokensDetails();
         Integer cacheReadInputTokens = inputTokensDetails != null ? inputTokensDetails.cachedTokens() : null;
         return new CacheTokenUsage(cacheReadInputTokens, null);
     }

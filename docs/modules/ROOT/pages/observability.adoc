@@ -191,6 +191,23 @@ They are still recorded alongside the new attributes so that existing consumers 
 Move dashboards, queries and exporters that read them to `gen_ai.input.messages` and `gen_ai.output.messages`.
 ====
 
+=== Token usage on chat model spans
+
+Each chat model span carries the token usage attributes of the GenAI semantic conventions:
+
+* `gen_ai.usage.input_tokens`: prompt tokens as the provider reports them (Anthropic and Bedrock exclude cached tokens from this count)
+* `gen_ai.usage.output_tokens`: generated tokens, including reasoning (thinking) tokens
+* `gen_ai.usage.cache_read.input_tokens`: input tokens served from the prompt cache
+* `gen_ai.usage.cache_creation.input_tokens`: input tokens written to the prompt cache
+* `gen_ai.usage.reasoning.output_tokens`: output tokens spent on reasoning
+
+The cache attributes come from the same `CacheTokenUsageExtractor` beans as the metrics. The reasoning attribute comes
+from `io.quarkiverse.langchain4j.runtime.listeners.ReasoningTokenUsageExtractor` beans, through
+`ReasoningTokenUsageResolver`. Among the built-in providers, OpenAI, Gemini and Google GenAI report reasoning tokens.
+Gemini and Google GenAI count thinking tokens apart from the output tokens, so for them `gen_ai.usage.output_tokens` is
+the sum of both, while the `output` token metric and `ChatResponse#tokenUsage()` keep the output tokens without
+thinking.
+
 === Custom span data
 if you have the need for custom span data, you can simply add a bean implemtenting `ChatModelSpanContributor`.
 [source,java]
