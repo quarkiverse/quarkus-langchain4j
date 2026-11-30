@@ -16,16 +16,16 @@ import io.quarkiverse.langchain4j.runtime.listeners.ReasoningTokenUsageExtractor
  */
 @Singleton
 public class GeminiTokenUsageExtractor extends AbstractTypeSupportingCacheTokenUsageExtractor<GeminiTokenUsage>
-        implements ReasoningTokenUsageExtractor {
+        implements ReasoningTokenUsageExtractor<GeminiTokenUsage> {
 
     @Override
-    public CacheTokenUsage extract(TokenUsage tokenUsage) {
-        return new CacheTokenUsage(((GeminiTokenUsage) tokenUsage).cachedContentTokenCount(), null);
+    public CacheTokenUsage extract(GeminiTokenUsage tokenUsage) {
+        return new CacheTokenUsage(tokenUsage.cachedContentTokenCount(), null);
     }
 
     @Override
-    public Integer reasoningOutputTokens(TokenUsage tokenUsage) {
-        return ((GeminiTokenUsage) tokenUsage).thoughtsTokenCount();
+    public Integer reasoningOutputTokens(GeminiTokenUsage tokenUsage) {
+        return tokenUsage.thoughtsTokenCount();
     }
 
     @Override

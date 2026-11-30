@@ -11,7 +11,7 @@ import io.quarkiverse.langchain4j.runtime.listeners.ReasoningTokenUsageExtractor
  * provider-neutral tracing machinery in core. OpenAI already counts the reasoning tokens in the completion tokens.
  */
 @Singleton
-public class OpenAiReasoningTokenUsageExtractor implements ReasoningTokenUsageExtractor {
+public class OpenAiReasoningTokenUsageExtractor implements ReasoningTokenUsageExtractor<OpenAiTokenUsage> {
 
     @Override
     public boolean supports(TokenUsage tokenUsage) {
@@ -19,8 +19,8 @@ public class OpenAiReasoningTokenUsageExtractor implements ReasoningTokenUsageEx
     }
 
     @Override
-    public Integer reasoningOutputTokens(TokenUsage tokenUsage) {
-        OpenAiTokenUsage.OutputTokensDetails outputTokensDetails = ((OpenAiTokenUsage) tokenUsage).outputTokensDetails();
+    public Integer reasoningOutputTokens(OpenAiTokenUsage tokenUsage) {
+        OpenAiTokenUsage.OutputTokensDetails outputTokensDetails = tokenUsage.outputTokensDetails();
         return outputTokensDetails != null ? outputTokensDetails.reasoningTokens() : null;
     }
 }

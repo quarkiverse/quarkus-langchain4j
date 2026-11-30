@@ -3,7 +3,6 @@ package io.quarkiverse.langchain4j.google.genai.runtime;
 import jakarta.inject.Singleton;
 
 import dev.langchain4j.model.google.genai.GoogleGenAiTokenUsage;
-import dev.langchain4j.model.output.TokenUsage;
 import io.quarkiverse.langchain4j.cost.AbstractTypeSupportingCacheTokenUsageExtractor;
 import io.quarkiverse.langchain4j.cost.CacheTokenUsage;
 import io.quarkiverse.langchain4j.runtime.listeners.ReasoningTokenUsageExtractor;
@@ -18,16 +17,16 @@ import io.quarkiverse.langchain4j.runtime.listeners.ReasoningTokenUsageExtractor
 @Singleton
 public class GoogleGenAiTokenUsageExtractor
         extends AbstractTypeSupportingCacheTokenUsageExtractor<GoogleGenAiTokenUsage>
-        implements ReasoningTokenUsageExtractor {
+        implements ReasoningTokenUsageExtractor<GoogleGenAiTokenUsage> {
 
     @Override
-    public CacheTokenUsage extract(TokenUsage tokenUsage) {
-        return new CacheTokenUsage(((GoogleGenAiTokenUsage) tokenUsage).cachedContentTokenCount(), null);
+    public CacheTokenUsage extract(GoogleGenAiTokenUsage tokenUsage) {
+        return new CacheTokenUsage(tokenUsage.cachedContentTokenCount(), null);
     }
 
     @Override
-    public Integer reasoningOutputTokens(TokenUsage tokenUsage) {
-        return ((GoogleGenAiTokenUsage) tokenUsage).thoughtsTokenCount();
+    public Integer reasoningOutputTokens(GoogleGenAiTokenUsage tokenUsage) {
+        return tokenUsage.thoughtsTokenCount();
     }
 
     @Override

@@ -3,7 +3,6 @@ package io.quarkiverse.langchain4j.anthropic.runtime;
 import jakarta.inject.Singleton;
 
 import dev.langchain4j.model.anthropic.AnthropicTokenUsage;
-import dev.langchain4j.model.output.TokenUsage;
 import io.quarkiverse.langchain4j.cost.AbstractTypeSupportingCacheTokenUsageExtractor;
 import io.quarkiverse.langchain4j.cost.CacheTokenUsage;
 
@@ -16,9 +15,7 @@ public class AnthropicCacheTokenUsageExtractor
         extends AbstractTypeSupportingCacheTokenUsageExtractor<AnthropicTokenUsage> {
 
     @Override
-    public CacheTokenUsage extract(TokenUsage tokenUsage) {
-        AnthropicTokenUsage anthropicTokenUsage = (AnthropicTokenUsage) tokenUsage;
-        return new CacheTokenUsage(anthropicTokenUsage.cacheReadInputTokens(),
-                anthropicTokenUsage.cacheCreationInputTokens());
+    public CacheTokenUsage extract(AnthropicTokenUsage tokenUsage) {
+        return new CacheTokenUsage(tokenUsage.cacheReadInputTokens(), tokenUsage.cacheCreationInputTokens());
     }
 }

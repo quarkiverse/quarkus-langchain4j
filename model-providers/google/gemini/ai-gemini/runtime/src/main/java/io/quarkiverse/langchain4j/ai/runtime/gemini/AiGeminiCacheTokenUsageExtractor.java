@@ -3,7 +3,6 @@ package io.quarkiverse.langchain4j.ai.runtime.gemini;
 import jakarta.inject.Singleton;
 
 import dev.langchain4j.model.googleai.GoogleAiGeminiTokenUsage;
-import dev.langchain4j.model.output.TokenUsage;
 import io.quarkiverse.langchain4j.cost.AbstractTypeSupportingCacheTokenUsageExtractor;
 import io.quarkiverse.langchain4j.cost.CacheTokenUsage;
 
@@ -17,8 +16,7 @@ public class AiGeminiCacheTokenUsageExtractor
         extends AbstractTypeSupportingCacheTokenUsageExtractor<GoogleAiGeminiTokenUsage> {
 
     @Override
-    public CacheTokenUsage extract(TokenUsage tokenUsage) {
-        GoogleAiGeminiTokenUsage geminiTokenUsage = (GoogleAiGeminiTokenUsage) tokenUsage;
-        return new CacheTokenUsage(geminiTokenUsage.cachedContentTokenCount(), null);
+    public CacheTokenUsage extract(GoogleAiGeminiTokenUsage tokenUsage) {
+        return new CacheTokenUsage(tokenUsage.cachedContentTokenCount(), null);
     }
 }

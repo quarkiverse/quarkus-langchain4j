@@ -63,7 +63,8 @@ class ReasoningTokenUsageResolverCdiTest {
     }
 
     @Singleton
-    static final class TestProviderReasoningTokenUsageExtractor implements ReasoningTokenUsageExtractor {
+    static final class TestProviderReasoningTokenUsageExtractor
+            implements ReasoningTokenUsageExtractor<TestProviderTokenUsage> {
 
         @Override
         public boolean supports(TokenUsage tokenUsage) {
@@ -71,8 +72,8 @@ class ReasoningTokenUsageResolverCdiTest {
         }
 
         @Override
-        public Integer reasoningOutputTokens(TokenUsage tokenUsage) {
-            return ((TestProviderTokenUsage) tokenUsage).reasoningTokens();
+        public Integer reasoningOutputTokens(TestProviderTokenUsage tokenUsage) {
+            return tokenUsage.reasoningTokens();
         }
 
         @Override

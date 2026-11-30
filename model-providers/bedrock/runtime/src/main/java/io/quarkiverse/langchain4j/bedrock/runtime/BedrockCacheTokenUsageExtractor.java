@@ -3,7 +3,6 @@ package io.quarkiverse.langchain4j.bedrock.runtime;
 import jakarta.inject.Singleton;
 
 import dev.langchain4j.model.bedrock.BedrockTokenUsage;
-import dev.langchain4j.model.output.TokenUsage;
 import io.quarkiverse.langchain4j.cost.AbstractTypeSupportingCacheTokenUsageExtractor;
 import io.quarkiverse.langchain4j.cost.CacheTokenUsage;
 
@@ -15,8 +14,7 @@ import io.quarkiverse.langchain4j.cost.CacheTokenUsage;
 public class BedrockCacheTokenUsageExtractor extends AbstractTypeSupportingCacheTokenUsageExtractor<BedrockTokenUsage> {
 
     @Override
-    public CacheTokenUsage extract(TokenUsage tokenUsage) {
-        BedrockTokenUsage bedrockTokenUsage = (BedrockTokenUsage) tokenUsage;
-        return new CacheTokenUsage(bedrockTokenUsage.cacheReadInputTokens(), bedrockTokenUsage.cacheWriteInputTokens());
+    public CacheTokenUsage extract(BedrockTokenUsage tokenUsage) {
+        return new CacheTokenUsage(tokenUsage.cacheReadInputTokens(), tokenUsage.cacheWriteInputTokens());
     }
 }

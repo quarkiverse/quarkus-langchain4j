@@ -137,16 +137,16 @@ class SpanChatModelListenerTokenUsageTest {
     @Singleton
     static final class SeparateReasoningTokenUsageExtractor
             extends AbstractTypeSupportingCacheTokenUsageExtractor<SeparateReasoningTokenUsage>
-            implements ReasoningTokenUsageExtractor {
+            implements ReasoningTokenUsageExtractor<SeparateReasoningTokenUsage> {
 
         @Override
-        public CacheTokenUsage extract(TokenUsage tokenUsage) {
-            return new CacheTokenUsage(((SeparateReasoningTokenUsage) tokenUsage).cachedTokens, null);
+        public CacheTokenUsage extract(SeparateReasoningTokenUsage tokenUsage) {
+            return new CacheTokenUsage(tokenUsage.cachedTokens, null);
         }
 
         @Override
-        public Integer reasoningOutputTokens(TokenUsage tokenUsage) {
-            return ((SeparateReasoningTokenUsage) tokenUsage).reasoningTokens;
+        public Integer reasoningOutputTokens(SeparateReasoningTokenUsage tokenUsage) {
+            return tokenUsage.reasoningTokens;
         }
 
         @Override
@@ -166,7 +166,8 @@ class SpanChatModelListenerTokenUsageTest {
     }
 
     @Singleton
-    static final class IncludedReasoningTokenUsageExtractor implements ReasoningTokenUsageExtractor {
+    static final class IncludedReasoningTokenUsageExtractor
+            implements ReasoningTokenUsageExtractor<IncludedReasoningTokenUsage> {
 
         @Override
         public boolean supports(TokenUsage tokenUsage) {
@@ -174,8 +175,8 @@ class SpanChatModelListenerTokenUsageTest {
         }
 
         @Override
-        public Integer reasoningOutputTokens(TokenUsage tokenUsage) {
-            return ((IncludedReasoningTokenUsage) tokenUsage).reasoningTokens;
+        public Integer reasoningOutputTokens(IncludedReasoningTokenUsage tokenUsage) {
+            return tokenUsage.reasoningTokens;
         }
     }
 }
