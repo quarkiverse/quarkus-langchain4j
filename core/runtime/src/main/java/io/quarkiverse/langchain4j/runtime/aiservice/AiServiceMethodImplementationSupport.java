@@ -346,6 +346,7 @@ public class AiServiceMethodImplementationSupport {
         if (context.retrievalAugmentor != null) {
             Metadata metadata = Metadata.builder()
                     .chatMessage(userMessage)
+                    .systemMessage(systemMessage.orElse(null))
                     .chatMemory(committableChatMemory.messages())
                     .invocationContext(invocationContext)
                     .build();
