@@ -81,7 +81,7 @@ Want to see generation settings in action? Try adjusting `temperature` or `max-t
 == Input Delimiters
 
 Delimiters help the model understand where the actual input begins and ends.
-This technique improves clarity, prevents misinterpretation, and helps reduce prompt injection risks.
+This technique improves clarity and prevents misinterpretation.
 
 [source,text]
 ----
@@ -110,6 +110,33 @@ public interface SummaryService {
     String summarize(String input);
 }
 ----
+
+Delimiters do not stop prompt injection on their own: an input that contains `---` can close the block and add instructions after it.
+Add the built-in `DelimiterInputGuardrail` to reject such input:
+
+[source,java]
+----
+import dev.langchain4j.service.guardrail.InputGuardrails;
+import io.quarkiverse.langchain4j.guardrails.DelimiterInputGuardrail;
+
+@RegisterAiService
+@SystemMessage("You are a professional summarizer.")
+public interface SummaryService {
+
+    @UserMessage("""
+        Objective: Write a summary of the text delimited by ---
+
+        ---
+        {input}
+        ---
+        """)
+    @InputGuardrails(DelimiterInputGuardrail.class)
+    String summarize(String input);
+}
+----
+
+The guardrail checks each template variable whose placeholder stands alone on its line.
+It reads the nearest non-blank lines before and after the placeholder as delimiters when they contain a run of at least three identical punctuation characters (such as `---`, `===` or `+```+`) or are a tag (such as `<text>`), and it fails the call if the variable's value contains one of them.
 
 [#zero-shot]
 == Zero-Shot Prompting

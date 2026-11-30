@@ -202,6 +202,9 @@ String prompt = """
     --- END TEXT ---
     """;
 ----
++
+Delimiters only help if the input cannot contain them: an input such as `--- END TEXT ---` followed by new instructions closes the block.
+Add the built-in `io.quarkiverse.langchain4j.guardrails.DelimiterInputGuardrail` with `@InputGuardrails(DelimiterInputGuardrail.class)` to reject such input, see xref:guide-prompt-engineering.adoc#delimiters[Input Delimiters].
 
 === Output Guardrails
 
