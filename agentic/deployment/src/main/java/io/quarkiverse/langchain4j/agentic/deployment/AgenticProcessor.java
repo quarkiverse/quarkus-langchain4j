@@ -1017,9 +1017,29 @@ public class AgenticProcessor {
     @BuildStep
     @Record(ExecutionTime.RUNTIME_INIT)
     @Consume(SyntheticBeansRuntimeInitBuildItem.class)
-    void installAgenticScopeStore(AgenticRecorder recorder, BeanContainerBuildItem beanContainer,
-            ShutdownContextBuildItem shutdownContext) {
+    void installAgenticScopeStore(AgenticRecorder recorder, ShutdownContextBuildItem shutdownContext) {
         recorder.installAgenticScopeStore(shutdownContext);
+    }
+
+    /**
+     * Fails the build when the application declares more than one {@link AgenticScopeStore} bean, instead of failing
+     * at startup when the store is installed.
+     */
+    @BuildStep
+    void validateAgenticScopeStore(ValidationPhaseBuildItem validationPhase,
+            BuildProducer<ValidationErrorBuildItem> validationErrors) {
+        BeanResolver beanResolver = validationPhase.getBeanResolver();
+        Set<BeanInfo> stores = beanResolver.resolveBeans(ClassType.create(DotName.createSimple(AgenticScopeStore.class)));
+        if (stores.size() < 2) {
+            return;
+        }
+        try {
+            beanResolver.resolveAmbiguity(stores);
+        } catch (RuntimeException e) {
+            validationErrors.produce(new ValidationErrorBuildItem(new IllegalConfigurationException(
+                    "Only one AgenticScopeStore bean can be installed by langchain4j-agentic, but found %d: %s. Keep one, or mark the one to use with @Alternative and @Priority"
+                            .formatted(stores.size(), stores))));
+        }
     }
 
     @BuildStep

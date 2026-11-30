@@ -930,7 +930,7 @@ public class StoryCreatorWithHumanInTheLoop {
 == Persisting and Resuming Agentic Scopes
 
 By default an `AgenticScope` lives only in memory, so a workflow waiting for a human answer is lost when the application stops.
-To keep it, declare a bean implementing `dev.langchain4j.agentic.scope.AgenticScopeStore`.
+To keep it, declare one bean implementing `dev.langchain4j.agentic.scope.AgenticScopeStore`; the build fails if there are several.
 The extension installs it at startup, so there is no need to call `AgenticScopePersister.setStore(...)`.
 In dev mode the store is reinstalled on every live reload.
 
@@ -970,11 +970,22 @@ The scope is saved to the store and the invocation throws `AgenticSystemSuspende
 
 [source,java]
 ----
-HumanInTheLoop humanReviewer = AgenticServices.humanInTheLoopBuilder()
-        .description("Request human approval")
-        .outputKey("approval")
-        .responseProvider(scope -> new SuspendedResponse<>("human-review"))
-        .build();
+public interface RecoverableWorkflow extends AgenticScopeAccess {
+
+    @SequenceAgent(outputKey = "finalResult", subAgents = {
+            DataProcessor.class,
+            HumanReviewer.class,
+            ResultFinalizer.class })
+    String process(@MemoryId String sessionId, @V("input") String input);
+}
+
+public class HumanReviewer {
+
+    @HumanInTheLoop(description = "Request human approval", outputKey = "approval")
+    public static Object review(@V("processedData") String processedData) {
+        return new SuspendedResponse<String>("human-review");
+    }
+}
 ----
 
 [source,java]
