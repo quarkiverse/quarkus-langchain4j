@@ -79,7 +79,7 @@ Other extensions can report their own cache token counts by exposing a `CacheTok
 For streaming AI service methods, returning `Multi` or `TokenStream`, each streamed model call also records the time
 from the request to the first chunk of the response in the `gen_ai.client.inference.time_to_first_chunk` timer. A chunk
 is any non-empty output: text, reasoning, or a tool call. The `gen_ai.response.model` tag is always `none`, as the first
-chunk arrives before the response metadata. The same value is recorded on the model span, see
+chunk arrives before the response metadata. The model span carries the same measurement, see
 <<time-to-first-chunk-span>>.
 
 == Tracing

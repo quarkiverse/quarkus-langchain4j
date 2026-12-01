@@ -20,6 +20,7 @@ import org.junit.jupiter.api.extension.RegisterExtension;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.model.chat.listener.ChatModelListener;
 import dev.langchain4j.model.chat.listener.ChatModelRequestContext;
@@ -97,7 +98,7 @@ class TimeToFirstChunkMetricsTest {
         ChatModelListener throwing = new ChatModelListener() {
             @Override
             public void onRequest(ChatModelRequestContext requestContext) {
-                FirstChunkNotifier.onFirstChunk(() -> {
+                FirstChunkNotifier.onFirstChunk(requestContext, () -> {
                     throw new IllegalStateException("--callback failed--");
                 });
             }
@@ -105,7 +106,7 @@ class TimeToFirstChunkMetricsTest {
         ChatModelListener recording = new ChatModelListener() {
             @Override
             public void onRequest(ChatModelRequestContext requestContext) {
-                FirstChunkNotifier.onFirstChunk(() -> calls.add("callback"));
+                FirstChunkNotifier.onFirstChunk(requestContext, () -> calls.add("callback"));
             }
         };
         StreamingChatModel model = new TestModel(List.of(throwing, recording)) {
@@ -127,27 +128,78 @@ class TimeToFirstChunkMetricsTest {
     }
 
     @Test
+    void observesOnlyTheListenersOfTheStreamedCall() {
+        List<String> calls = new ArrayList<>();
+        ChatModel blocking = new ChatModel() {
+            @Override
+            public ChatResponse doChat(ChatRequest chatRequest) {
+                return ChatResponse.builder().aiMessage(AiMessage.from("blocking")).build();
+            }
+
+            @Override
+            public List<ChatModelListener> listeners() {
+                return List.of(registering("blocking", calls));
+            }
+        };
+        StreamingChatModel streaming = new TestModel(List.of(registering("streaming", calls))) {
+            @Override
+            public void doChat(ChatRequest chatRequest, StreamingChatResponseHandler handler) {
+                blocking.chat(chatRequest);
+                handler.onPartialResponse("hello");
+                handler.onCompleteResponse(ChatResponse.builder().aiMessage(AiMessage.from("hello")).build());
+            }
+        };
+
+        FirstChunkNotifier.chat(streaming, request("delegating-model"), new NoOpHandler());
+
+        assertThat(calls).containsExactly("streaming");
+    }
+
+    @Test
     void stopsObservingAfterANestedCallAndASynchronousFailure() {
+        List<String> calls = new ArrayList<>();
         StreamingChatModel failing = new TestModel(List.of()) {
             @Override
             public void doChat(ChatRequest chatRequest, StreamingChatResponseHandler handler) {
                 throw new IllegalStateException("--failed--");
             }
         };
-        StreamingChatModel nesting = new TestModel(List.of()) {
+        StreamingChatModel nesting = new TestModel(List.of(registering("outer", calls))) {
             @Override
             public void doChat(ChatRequest chatRequest, StreamingChatResponseHandler handler) {
                 FirstChunkNotifier.chat(model(false), request("inner-model"), new NoOpHandler());
-                assertThat(FirstChunkNotifier.isObserving()).isTrue();
-                handler.onCompleteResponse(ChatResponse.builder().aiMessage(AiMessage.from("done")).build());
+                handler.onPartialResponse("hello");
+                handler.onCompleteResponse(ChatResponse.builder().aiMessage(AiMessage.from("hello")).build());
+            }
+        };
+        List<Boolean> observing = new ArrayList<>();
+        StreamingChatModel direct = new TestModel(List.of(new ChatModelListener() {
+            @Override
+            public void onRequest(ChatModelRequestContext requestContext) {
+                observing.add(FirstChunkNotifier.isObserving(requestContext));
+            }
+        })) {
+            @Override
+            public void doChat(ChatRequest chatRequest, StreamingChatResponseHandler handler) {
+                handler.onCompleteResponse(ChatResponse.builder().aiMessage(AiMessage.from("hello")).build());
             }
         };
 
         FirstChunkNotifier.chat(nesting, request("outer-model"), new NoOpHandler());
-        assertThat(FirstChunkNotifier.isObserving()).isFalse();
+        assertThat(calls).containsExactly("outer");
         assertThatThrownBy(() -> FirstChunkNotifier.chat(failing, request("failing-model"), new NoOpHandler()))
                 .hasMessage("--failed--");
-        assertThat(FirstChunkNotifier.isObserving()).isFalse();
+        direct.chat(request("direct-model"), new NoOpHandler());
+        assertThat(observing).containsExactly(false);
+    }
+
+    private static ChatModelListener registering(String name, List<String> calls) {
+        return new ChatModelListener() {
+            @Override
+            public void onRequest(ChatModelRequestContext requestContext) {
+                FirstChunkNotifier.onFirstChunk(requestContext, () -> calls.add(name));
+            }
+        };
     }
 
     @Test

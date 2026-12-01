@@ -1,6 +1,7 @@
 package io.quarkiverse.langchain4j.runtime.listeners;
 
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -9,6 +10,7 @@ import org.jboss.logging.Logger;
 import dev.langchain4j.model.chat.ChatRequestOptions;
 import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.model.chat.listener.ChatModelListener;
+import dev.langchain4j.model.chat.listener.ChatModelRequestContext;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.chat.response.CompleteToolCall;
@@ -26,7 +28,8 @@ import io.smallrye.common.annotation.Experimental;
  * {@link ChatModelListener} has no callback for.
  * <p>
  * A streamed call made through {@link #chat(StreamingChatModel, ChatRequest, StreamingChatResponseHandler)} is observed:
- * a listener that calls {@link #onFirstChunk(Runnable)} from its {@link ChatModelListener#onRequest onRequest} gets its
+ * a listener that calls {@link #onFirstChunk(ChatModelRequestContext, Runnable)} from its
+ * {@link ChatModelListener#onRequest onRequest} gets its
  * callback run once, when the model first delivers non-empty output. That is text, reasoning, or a tool call, partial or
  * complete, as the GenAI semantic conventions define a chunk. A response delivered without partial output has no first
  * chunk. The callback runs on the thread delivering the chunk,
@@ -34,7 +37,10 @@ import io.smallrye.common.annotation.Experimental;
  * <p>
  * The callback is registered on the thread making the call, so it is only run for models that notify their listeners of
  * the request on that thread, as LangChain4j's {@link StreamingChatModel#chat(ChatRequest, StreamingChatResponseHandler)}
- * does. It is never run for blocking calls, nor for streamed calls made directly on the model.
+ * does. The notifier observes the listeners of one model call: the first one with a listener that registers or asks
+ * {@link #isObserving(ChatModelRequestContext)}. That is the streamed call when it has such a listener, so a model called
+ * from within it, such as a blocking model the streaming model delegates to, gets no first chunk. The callback is never
+ * run for streamed calls made directly on the model.
  */
 @Experimental("This feature is experimental and the API is subject to change")
 public final class FirstChunkNotifier {
@@ -45,6 +51,9 @@ public final class FirstChunkNotifier {
 
     private final List<Runnable> callbacks = new CopyOnWriteArrayList<>();
     private final AtomicBoolean notified = new AtomicBoolean();
+    // the attributes of the observed model call, which LangChain4j shares between its listeners; only read and written
+    // on the thread making the call
+    private Map<Object, Object> observedAttributes;
 
     private FirstChunkNotifier() {
     }
@@ -84,21 +93,35 @@ public final class FirstChunkNotifier {
 
     /**
      * Registers a callback to run when the first chunk of the streamed call being made on this thread arrives. Meant
-     * to be called from {@link ChatModelListener#onRequest onRequest}. Does nothing when the call is not observed.
+     * to be called from {@link ChatModelListener#onRequest onRequest}, with its request context. Does nothing when the
+     * call is not observed.
      */
-    public static void onFirstChunk(Runnable callback) {
-        if (isObserving()) {
-            CURRENT.get().callbacks.add(callback);
+    public static void onFirstChunk(ChatModelRequestContext requestContext, Runnable callback) {
+        FirstChunkNotifier notifier = CURRENT.get();
+        if (notifier != null && notifier.observes(requestContext)) {
+            notifier.callbacks.add(callback);
         }
     }
 
     /**
-     * Whether a callback registered now by {@link #onFirstChunk(Runnable)} may run, that is whether a streamed call is
-     * being made on this thread and its first chunk has not arrived yet. Lets a listener skip preparing a callback.
+     * Whether a callback registered now by {@link #onFirstChunk(ChatModelRequestContext, Runnable)} may run, that is
+     * whether the model call of the request context is the streamed call being made on this thread and its first chunk
+     * has not arrived yet. Lets a listener skip preparing a callback. Like registering, asking makes the model call of
+     * the request context the observed one when none is yet.
      */
-    public static boolean isObserving() {
+    public static boolean isObserving(ChatModelRequestContext requestContext) {
         FirstChunkNotifier notifier = CURRENT.get();
-        return notifier != null && !notifier.notified.get();
+        return notifier != null && notifier.observes(requestContext);
+    }
+
+    private boolean observes(ChatModelRequestContext requestContext) {
+        if (notified.get()) {
+            return false;
+        }
+        if (observedAttributes == null) {
+            observedAttributes = requestContext.attributes();
+        }
+        return observedAttributes == requestContext.attributes();
     }
 
     private void chunk() {

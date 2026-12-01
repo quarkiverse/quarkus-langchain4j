@@ -118,12 +118,12 @@ public class MetricsChatModelListener implements ChatModelListener {
     public void onRequest(ChatModelRequestContext requestContext) {
         final long startTime = Clock.SYSTEM.monotonicTime();
         requestContext.attributes().put(START_TIME_KEY_NAME, startTime);
-        if (!FirstChunkNotifier.isObserving()) {
+        if (!FirstChunkNotifier.isObserving(requestContext)) {
             return;
         }
         // the tags are built now, as the AI service context is not available on the thread delivering the chunk
         Tags tags = buildTags(requestContext.chatRequest(), "none", requestContext.modelProvider(), "none");
-        FirstChunkNotifier.onFirstChunk(new Runnable() {
+        FirstChunkNotifier.onFirstChunk(requestContext, new Runnable() {
             @Override
             public void run() {
                 timeToFirstChunk.withTags(tags).record(Clock.SYSTEM.monotonicTime() - startTime, TimeUnit.NANOSECONDS);

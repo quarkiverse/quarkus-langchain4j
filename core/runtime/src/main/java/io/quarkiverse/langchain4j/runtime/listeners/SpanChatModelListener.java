@@ -86,7 +86,7 @@ public class SpanChatModelListener implements ChatModelListener {
         attributes.put(OTEL_SCOPE_KEY_NAME, scope);
         attributes.put(OTEL_SPAN_KEY_NAME, span);
         notifyContributorsOnRequest(requestContext, span);
-        FirstChunkNotifier.onFirstChunk(new Runnable() {
+        FirstChunkNotifier.onFirstChunk(requestContext, new Runnable() {
             @Override
             public void run() {
                 onFirstChunk(requestContext, span, startNanos);
