@@ -1,5 +1,6 @@
 package io.quarkiverse.langchain4j.runtime.listeners;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -21,6 +22,7 @@ import dev.langchain4j.model.chat.response.PartialThinkingContext;
 import dev.langchain4j.model.chat.response.PartialToolCall;
 import dev.langchain4j.model.chat.response.PartialToolCallContext;
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
+import io.quarkus.arc.ClientProxy;
 import io.smallrye.common.annotation.Experimental;
 
 /**
@@ -29,31 +31,44 @@ import io.smallrye.common.annotation.Experimental;
  * <p>
  * A streamed call made through {@link #chat(StreamingChatModel, ChatRequest, StreamingChatResponseHandler)} is observed:
  * a listener that calls {@link #onFirstChunk(ChatModelRequestContext, Runnable)} from its
- * {@link ChatModelListener#onRequest onRequest} gets its
- * callback run once, when the model first delivers non-empty output. That is text, reasoning, or a tool call, partial or
- * complete, as the GenAI semantic conventions define a chunk. A response delivered without partial output has no first
- * chunk. The callback runs on the thread delivering the chunk,
- * before the chunk is passed on to the handler.
+ * {@link ChatModelListener#onRequest onRequest} gets its callback run once, when the model first delivers non-empty
+ * output. That is text, reasoning, or a tool call, partial or complete, as the GenAI semantic conventions define a
+ * chunk. A response delivered without partial output has no first chunk. The callback runs on the thread delivering
+ * the chunk, before the chunk is passed on to the handler.
  * <p>
- * The callback is registered on the thread making the call, so it is only run for models that notify their listeners of
- * the request on that thread, as LangChain4j's {@link StreamingChatModel#chat(ChatRequest, StreamingChatResponseHandler)}
- * does. The notifier observes the listeners of one model call: the first one with a listener that registers or asks
- * {@link #isObserving(ChatModelRequestContext)}. That is the streamed call when it has such a listener, so a model called
- * from within it, such as a blocking model the streaming model delegates to, gets no first chunk. The callback is never
- * run for streamed calls made directly on the model.
+ * The notifier reaches the listeners of the observed call in their attributes, which the model gets as the listener
+ * attributes of the {@link ChatRequestOptions}. Only the listeners of that call see it, on whichever thread the model
+ * notifies them, so a model called from within the streamed call gets no first chunk, unless it is passed the options.
+ * <p>
+ * A call without options on a model that overrides
+ * {@link StreamingChatModel#chat(ChatRequest, StreamingChatResponseHandler)} is made through that method, as is, and is
+ * not observed, as the notifier cannot reach the listeners. The callback is never run for streamed calls made directly
+ * on the model.
  */
 @Experimental("This feature is experimental and the API is subject to change")
 public final class FirstChunkNotifier {
 
     private static final Logger log = Logger.getLogger(FirstChunkNotifier.class);
 
-    private static final ThreadLocal<FirstChunkNotifier> CURRENT = new ThreadLocal<>();
+    private static final String ATTRIBUTE = FirstChunkNotifier.class.getName();
+
+    // whether the chat method without options is the one of LangChain4j, which calls the one with options
+    private static final ClassValue<Boolean> PASSES_OPTIONS = new ClassValue<>() {
+        @Override
+        protected Boolean computeValue(Class<?> type) {
+            try {
+                return type.getMethod("chat", ChatRequest.class, StreamingChatResponseHandler.class)
+                        .getDeclaringClass() == StreamingChatModel.class;
+            } catch (Throwable e) {
+                // the method cannot be looked up, as in a native image without its reflection metadata
+                log.debugf(e, "Streamed calls on %s are not observed for their first chunk", type.getName());
+                return false;
+            }
+        }
+    };
 
     private final List<Runnable> callbacks = new CopyOnWriteArrayList<>();
     private final AtomicBoolean notified = new AtomicBoolean();
-    // the attributes of the observed model call, which LangChain4j shares between its listeners; only read and written
-    // on the thread making the call
-    private Map<Object, Object> observedAttributes;
 
     private FirstChunkNotifier() {
     }
@@ -72,56 +87,48 @@ public final class FirstChunkNotifier {
      */
     public static void chat(StreamingChatModel model, ChatRequest request, ChatRequestOptions options,
             StreamingChatResponseHandler handler) {
-        FirstChunkNotifier notifier = new FirstChunkNotifier();
-        FirstChunkNotifier previous = CURRENT.get();
-        CURRENT.set(notifier);
-        try {
-            StreamingChatResponseHandler observingHandler = notifier.new ObservingHandler(handler);
-            if (options == null) {
-                model.chat(request, observingHandler);
-            } else {
-                model.chat(request, options, observingHandler);
-            }
-        } finally {
-            if (previous == null) {
-                CURRENT.remove();
-            } else {
-                CURRENT.set(previous);
-            }
+        if (options == null && !PASSES_OPTIONS.get(ClientProxy.unwrap(model).getClass())) {
+            model.chat(request, handler);
+            return;
         }
+        FirstChunkNotifier notifier = new FirstChunkNotifier();
+        Map<Object, Object> attributes = new HashMap<>();
+        ChatRequestOptions.Builder observedOptions = ChatRequestOptions.builder();
+        if (options != null) {
+            attributes.putAll(options.listenerAttributes());
+            observedOptions.invocationId(options.invocationId());
+        }
+        attributes.put(ATTRIBUTE, notifier);
+        model.chat(request, observedOptions.listenerAttributes(attributes).build(), notifier.new ObservingHandler(handler));
     }
 
     /**
-     * Registers a callback to run when the first chunk of the streamed call being made on this thread arrives. Meant
-     * to be called from {@link ChatModelListener#onRequest onRequest}, with its request context. Does nothing when the
-     * call is not observed.
+     * Registers a callback to run when the first chunk of the streamed call of the request context arrives. Meant to be
+     * called from {@link ChatModelListener#onRequest onRequest}. Does nothing when the call is not observed.
      */
     public static void onFirstChunk(ChatModelRequestContext requestContext, Runnable callback) {
-        FirstChunkNotifier notifier = CURRENT.get();
-        if (notifier != null && notifier.observes(requestContext)) {
+        FirstChunkNotifier notifier = observing(requestContext);
+        if (notifier != null) {
             notifier.callbacks.add(callback);
         }
     }
 
     /**
      * Whether a callback registered now by {@link #onFirstChunk(ChatModelRequestContext, Runnable)} may run, that is
-     * whether the model call of the request context is the streamed call being made on this thread and its first chunk
-     * has not arrived yet. Lets a listener skip preparing a callback. Like registering, asking makes the model call of
-     * the request context the observed one when none is yet.
+     * whether the model call of the request context is an observed streamed call whose first chunk has not arrived
+     * yet. Lets a listener skip preparing a callback.
      */
     public static boolean isObserving(ChatModelRequestContext requestContext) {
-        FirstChunkNotifier notifier = CURRENT.get();
-        return notifier != null && notifier.observes(requestContext);
+        return observing(requestContext) != null;
     }
 
-    private boolean observes(ChatModelRequestContext requestContext) {
-        if (notified.get()) {
-            return false;
+    private static FirstChunkNotifier observing(ChatModelRequestContext requestContext) {
+        Map<Object, Object> attributes = requestContext.attributes();
+        if (attributes != null && attributes.get(ATTRIBUTE) instanceof FirstChunkNotifier notifier
+                && !notifier.notified.get()) {
+            return notifier;
         }
-        if (observedAttributes == null) {
-            observedAttributes = requestContext.attributes();
-        }
-        return observedAttributes == requestContext.attributes();
+        return null;
     }
 
     private void chunk() {

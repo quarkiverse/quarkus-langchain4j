@@ -225,8 +225,9 @@ is any non-empty output: text, reasoning, or a tool call. A response delivered w
 model call of a streamed invocation gets its own value, including the calls that follow tool executions.
 
 Other streamed calls are recorded when they are made through
-`io.quarkiverse.langchain4j.runtime.listeners.FirstChunkNotifier#chat`, provided the model notifies its listeners of the
-request on the calling thread, as the LangChain4j `StreamingChatModel` does.
+`io.quarkiverse.langchain4j.runtime.listeners.FirstChunkNotifier#chat`.
+
+A model that overrides the `chat` method without `ChatRequestOptions`, instead of `doChat`, records no value.
 
 === Custom span data
 if you have the need for custom span data, you can simply add a bean implemtenting `ChatModelSpanContributor`.

@@ -1,11 +1,12 @@
 package io.quarkiverse.langchain4j.test.listeners;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 import jakarta.inject.Inject;
@@ -21,6 +22,7 @@ import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.model.chat.ChatModel;
+import dev.langchain4j.model.chat.ChatRequestOptions;
 import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.model.chat.listener.ChatModelListener;
 import dev.langchain4j.model.chat.listener.ChatModelRequestContext;
@@ -128,23 +130,12 @@ class TimeToFirstChunkMetricsTest {
     }
 
     @Test
-    void observesOnlyTheListenersOfTheStreamedCall() {
-        List<String> calls = new ArrayList<>();
-        ChatModel blocking = new ChatModel() {
-            @Override
-            public ChatResponse doChat(ChatRequest chatRequest) {
-                return ChatResponse.builder().aiMessage(AiMessage.from("blocking")).build();
-            }
-
-            @Override
-            public List<ChatModelListener> listeners() {
-                return List.of(registering("blocking", calls));
-            }
-        };
-        StreamingChatModel streaming = new TestModel(List.of(registering("streaming", calls))) {
+    void doesNotRecordABlockingModelCalledFromWithinTheStreamedCall() {
+        ChatModel blocking = blockingModel();
+        StreamingChatModel streaming = new TestModel(List.of(listener)) {
             @Override
             public void doChat(ChatRequest chatRequest, StreamingChatResponseHandler handler) {
-                blocking.chat(chatRequest);
+                blocking.chat(request("blocking-model"));
                 handler.onPartialResponse("hello");
                 handler.onCompleteResponse(ChatResponse.builder().aiMessage(AiMessage.from("hello")).build());
             }
@@ -152,54 +143,68 @@ class TimeToFirstChunkMetricsTest {
 
         FirstChunkNotifier.chat(streaming, request("delegating-model"), new NoOpHandler());
 
-        assertThat(calls).containsExactly("streaming");
+        assertThat(timer("delegating-model").count()).isEqualTo(1);
+        assertThat(timer("blocking-model")).isNull();
     }
 
     @Test
-    void stopsObservingAfterANestedCallAndASynchronousFailure() {
-        List<String> calls = new ArrayList<>();
-        StreamingChatModel failing = new TestModel(List.of()) {
+    void doesNotRecordABlockingModelCalledByAnEarlierListener() {
+        ChatModel blocking = blockingModel();
+        ChatModelListener callingTheBlockingModel = new ChatModelListener() {
             @Override
-            public void doChat(ChatRequest chatRequest, StreamingChatResponseHandler handler) {
-                throw new IllegalStateException("--failed--");
+            public void onRequest(ChatModelRequestContext requestContext) {
+                blocking.chat(request("blocking-model"));
             }
         };
-        StreamingChatModel nesting = new TestModel(List.of(registering("outer", calls))) {
+        StreamingChatModel streaming = new TestModel(List.of(callingTheBlockingModel, listener)) {
             @Override
             public void doChat(ChatRequest chatRequest, StreamingChatResponseHandler handler) {
-                FirstChunkNotifier.chat(model(false), request("inner-model"), new NoOpHandler());
                 handler.onPartialResponse("hello");
                 handler.onCompleteResponse(ChatResponse.builder().aiMessage(AiMessage.from("hello")).build());
             }
         };
-        List<Boolean> observing = new ArrayList<>();
-        StreamingChatModel direct = new TestModel(List.of(new ChatModelListener() {
-            @Override
-            public void onRequest(ChatModelRequestContext requestContext) {
-                observing.add(FirstChunkNotifier.isObserving(requestContext));
-            }
-        })) {
-            @Override
-            public void doChat(ChatRequest chatRequest, StreamingChatResponseHandler handler) {
-                handler.onCompleteResponse(ChatResponse.builder().aiMessage(AiMessage.from("hello")).build());
-            }
-        };
 
-        FirstChunkNotifier.chat(nesting, request("outer-model"), new NoOpHandler());
-        assertThat(calls).containsExactly("outer");
-        assertThatThrownBy(() -> FirstChunkNotifier.chat(failing, request("failing-model"), new NoOpHandler()))
-                .hasMessage("--failed--");
-        direct.chat(request("direct-model"), new NoOpHandler());
-        assertThat(observing).containsExactly(false);
+        FirstChunkNotifier.chat(streaming, request("streaming-model"), new NoOpHandler());
+
+        assertThat(timer("streaming-model").count()).isEqualTo(1);
+        assertThat(timer("blocking-model")).isNull();
     }
 
-    private static ChatModelListener registering(String name, List<String> calls) {
-        return new ChatModelListener() {
+    @Test
+    void recordsADelegateCalledWithTheOptionsOnAnotherThread() throws Exception {
+        StreamingChatModel delegate = model(true);
+        StreamingChatModel wrapper = new StreamingChatModel() {
             @Override
-            public void onRequest(ChatModelRequestContext requestContext) {
-                FirstChunkNotifier.onFirstChunk(requestContext, () -> calls.add(name));
+            public void chat(ChatRequest chatRequest, ChatRequestOptions options, StreamingChatResponseHandler handler) {
+                new Thread(() -> delegate.chat(chatRequest, options, handler)).start();
             }
         };
+        RecordingHandler handler = new RecordingHandler();
+
+        FirstChunkNotifier.chat(wrapper, request("delegate-model"), handler);
+
+        assertThat(handler.awaitChunks()).containsExactly("hello", " world");
+        assertThat(timer("delegate-model").count()).isEqualTo(1);
+    }
+
+    @Test
+    void doesNotObserveAModelThatOverridesTheCallWithoutOptions() throws Exception {
+        StreamingChatModel delegate = model(true);
+        List<StreamingChatResponseHandler> handlers = new ArrayList<>();
+        StreamingChatModel wrapper = new StreamingChatModel() {
+            @Override
+            public void chat(ChatRequest chatRequest, StreamingChatResponseHandler handler) {
+                handlers.add(handler);
+                new Thread(() -> delegate.chat(chatRequest, handler)).start();
+            }
+        };
+        RecordingHandler handler = new RecordingHandler();
+
+        FirstChunkNotifier.chat(wrapper, request("delegate-model"), handler);
+
+        assertThat(handler.awaitChunks()).containsExactly("hello", " world");
+        assertThat(handlers).containsExactly(handler);
+        assertThat(Metrics.globalRegistry.find(METER).timers()).isEmpty();
     }
 
     @Test
@@ -233,6 +238,24 @@ class TimeToFirstChunkMetricsTest {
         model(true).chat(request("direct-model"), new NoOpHandler());
 
         assertThat(Metrics.globalRegistry.find(METER).timers()).isEmpty();
+    }
+
+    private ChatModel blockingModel() {
+        return new ChatModel() {
+            @Override
+            public ChatResponse doChat(ChatRequest chatRequest) {
+                return ChatResponse.builder().aiMessage(AiMessage.from("blocking")).build();
+            }
+
+            @Override
+            public List<ChatModelListener> listeners() {
+                return List.of(listener);
+            }
+        };
+    }
+
+    private static Timer timer(String requestModel) {
+        return Metrics.globalRegistry.find(METER).tag("gen_ai.request.model", requestModel).timer();
     }
 
     private StreamingChatModel model(boolean streamsText) {
@@ -286,6 +309,27 @@ class TimeToFirstChunkMetricsTest {
 
         @Override
         public void onError(Throwable error) {
+        }
+    }
+
+    static class RecordingHandler extends NoOpHandler {
+
+        private final List<String> chunks = new CopyOnWriteArrayList<>();
+        private final CountDownLatch completed = new CountDownLatch(1);
+
+        @Override
+        public void onPartialResponse(String partialResponse) {
+            chunks.add(partialResponse);
+        }
+
+        @Override
+        public void onCompleteResponse(ChatResponse completeResponse) {
+            completed.countDown();
+        }
+
+        List<String> awaitChunks() throws InterruptedException {
+            assertThat(completed.await(10, TimeUnit.SECONDS)).isTrue();
+            return chunks;
         }
     }
 }
