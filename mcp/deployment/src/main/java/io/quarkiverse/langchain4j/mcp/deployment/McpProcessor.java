@@ -32,6 +32,10 @@ import dev.langchain4j.mcp.client.McpClient;
 import dev.langchain4j.mcp.client.McpHeadersSupplier;
 import dev.langchain4j.mcp.client.McpRoot;
 import dev.langchain4j.mcp.registryclient.McpRegistryClient;
+import dev.langchain4j.mcp.registryclient.model.McpRemote;
+import dev.langchain4j.mcp.registryclient.model.McpRepository;
+import dev.langchain4j.mcp.registryclient.model.McpServerList;
+import dev.langchain4j.mcp.registryclient.model.McpTransport;
 import io.quarkiverse.langchain4j.deployment.LangChain4jDotNames;
 import io.quarkiverse.langchain4j.mcp.auth.McpClientAuthProvider;
 import io.quarkiverse.langchain4j.mcp.runtime.McpClientHealthCheck;
@@ -78,6 +82,9 @@ public class McpProcessor {
     private static final DotName OBSERVES = DotName.createSimple("jakarta.enterprise.event.Observes");
     private static final Set<String> RESERVED_MCP_SECTION_NAMES = Set.of("health", "registry-client", "tracing",
             "apicurio-registry");
+    private static final String PROTOCOL_PACKAGE_PREFIX = "dev.langchain4j.mcp.protocol.";
+    private static final String MCP_PACKAGE_PREFIX = "dev.langchain4j.mcp.";
+    private static final String JACKSON_ANNOTATION_PREFIX = "com.fasterxml.jackson.annotation.";
 
     @SuppressWarnings({ "rawtypes", "unchecked" })
     @BuildStep
@@ -336,16 +343,30 @@ public class McpProcessor {
     @BuildStep
     public void reflectionRegistrations(BuildProducer<ReflectiveClassBuildItem> reflectiveClass,
             CombinedIndexBuildItem indexBuildItem) {
-        // register everything in the dev.langchain4j.mcp.protocol package
-        String PROTOCOL_PACKAGE_PATTERN = "dev\\.langchain4j\\.mcp\\.protocol\\..+";
         IndexView index = indexBuildItem.getIndex();
         for (ClassInfo clazz : index.getKnownClasses()) {
-            if (clazz.name().toString().matches(PROTOCOL_PACKAGE_PATTERN)) {
+            String className = clazz.name().toString();
+            if (className.startsWith(PROTOCOL_PACKAGE_PREFIX)
+                    || (className.startsWith(MCP_PACKAGE_PREFIX) && hasJacksonAnnotation(clazz))) {
                 reflectiveClass
-                        .produce(ReflectiveClassBuildItem.builder(clazz.name().toString()).fields(true).methods(true).build());
+                        .produce(ReflectiveClassBuildItem.builder(className).fields(true).methods(true).build());
             }
         }
         reflectiveClass.produce(ReflectiveClassBuildItem.builder(McpRoot.class).methods(true).build());
+        reflectiveClass.produce(ReflectiveClassBuildItem
+                .builder(McpServerList.class, McpRepository.class, McpRemote.class, McpTransport.class)
+                .fields(true)
+                .methods(true)
+                .build());
+    }
+
+    private static boolean hasJacksonAnnotation(ClassInfo clazz) {
+        for (AnnotationInstance annotation : clazz.annotations()) {
+            if (annotation.name().toString().startsWith(JACKSON_ANNOTATION_PREFIX)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @BuildStep

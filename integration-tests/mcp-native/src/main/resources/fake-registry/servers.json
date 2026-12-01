@@ -1,0 +1,38 @@
+{
+  "servers": [
+    {
+      "server": {
+        "name": "io.example/echo-server",
+        "description": "Echo MCP server used by the native integration tests",
+        "version": "1.2.3",
+        "repository": {
+          "url": "https://github.com/example/echo-server",
+          "source": "github",
+          "subfolder": "server"
+        },
+        "packages": [
+          {
+            "registryType": "npm",
+            "identifier": "echo-server",
+            "version": "1.2.3",
+            "registryBaseUrl": "https://registry.npmjs.org",
+            "transport": {
+              "type": "stdio"
+            }
+          }
+        ]
+      },
+      "_meta": {
+        "io.modelcontextprotocol.registry/official": {
+          "isLatest": true,
+          "publishedAt": "2025-09-29T12:00:00Z",
+          "updatedAt": "2025-09-29T12:00:00Z",
+          "status": "active"
+        }
+      }
+    }
+  ],
+  "metadata": {
+    "count": 1
+  }
+}
