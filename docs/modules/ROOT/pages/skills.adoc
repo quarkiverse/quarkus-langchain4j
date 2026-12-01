@@ -38,10 +38,11 @@ Each listed directory is expected to contain subdirectories, where each subdirec
 The body of the file becomes the skill's instructions.
 See the https://agentskills.io[Agent Skills specification] for details on the `SKILL.md` format.
 
-NOTE: If you plan to run the application in native mode, do not forget to include skill folders in the image:
+NOTE: If you plan to run the application in native mode, do not forget to include skill folders in the image.
+List both the folder and its content, because `skills/**` alone does not include the folder itself:
 [source,properties]
 ----
-quarkus.native.resources.includes=skills/**
+quarkus.native.resources.includes=skills,skills/**
 ----
 
 == Example
