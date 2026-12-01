@@ -314,8 +314,9 @@ public class JaxRsHttpClient implements HttpClient, AutoCloseable {
 
                     @Override
                     public void onFailure(Throwable throwable) {
+                        // onError and onClose are alternatives, as in every LangChain4j HttpClient: listeners such as
+                        // the OpenAI streaming executor treat onClose as a successful end of the stream
                         listener.onError(toHttpExceptionIfPossible(throwable));
-                        listener.onClose();
                     }
 
                     @Override
