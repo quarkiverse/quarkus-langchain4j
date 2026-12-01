@@ -28,6 +28,7 @@ import io.quarkiverse.langchain4j.deployment.items.ModerationModelProviderCandid
 import io.quarkiverse.langchain4j.deployment.items.SelectedChatModelProviderBuildItem;
 import io.quarkiverse.langchain4j.deployment.items.SelectedEmbeddingModelCandidateBuildItem;
 import io.quarkiverse.langchain4j.deployment.items.SelectedModerationModelProviderBuildItem;
+import io.quarkiverse.langchain4j.mistralai.MistralAiRestApi;
 import io.quarkiverse.langchain4j.mistralai.runtime.MistralAiRecorder;
 import io.quarkiverse.langchain4j.runtime.NamedConfigUtil;
 import io.quarkus.arc.deployment.SyntheticBeanBuildItem;
@@ -40,6 +41,7 @@ import io.quarkus.deployment.annotations.Record;
 import io.quarkus.deployment.builditem.FeatureBuildItem;
 import io.quarkus.deployment.builditem.IndexDependencyBuildItem;
 import io.quarkus.deployment.builditem.nativeimage.ReflectiveClassBuildItem;
+import io.quarkus.deployment.builditem.nativeimage.RuntimeInitializedClassBuildItem;
 import io.quarkus.resteasy.reactive.spi.MessageBodyReaderOverrideBuildItem;
 import io.quarkus.resteasy.reactive.spi.MessageBodyWriterOverrideBuildItem;
 import io.smallrye.config.Priorities;
@@ -74,9 +76,12 @@ public class MistralAiProcessor {
     }
 
     @BuildStep
-    void nativeSupport(BuildProducer<ReflectiveClassBuildItem> reflectiveClassProducer) {
+    void nativeSupport(BuildProducer<ReflectiveClassBuildItem> reflectiveClassProducer,
+            BuildProducer<RuntimeInitializedClassBuildItem> runtimeInitializedProducer) {
         reflectiveClassProducer
                 .produce(ReflectiveClassBuildItem.builder(PropertyNamingStrategies.SnakeCaseStrategy.class).build());
+        runtimeInitializedProducer.produce(
+                new RuntimeInitializedClassBuildItem(MistralAiRestApi.ObjectMapperHolder.class.getName()));
     }
 
     @BuildStep
