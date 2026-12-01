@@ -296,11 +296,12 @@ class JaxRsHttpClientTest {
             @Override
             public void onError(Throwable throwable) {
                 error.set(throwable);
+                finished.countDown();
             }
 
             @Override
             public void onClose() {
-                finished.countDown();
+                // a failed stream ends with onError alone, see JaxRsHttpClientSseTerminationTest
             }
         });
 
