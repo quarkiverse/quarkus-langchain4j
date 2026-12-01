@@ -36,6 +36,7 @@ import dev.langchain4j.service.tool.ToolExecution;
 import dev.langchain4j.service.tool.ToolExecutor;
 import dev.langchain4j.service.tool.ToolServiceContext;
 import io.quarkiverse.langchain4j.runtime.config.AiServiceConfig;
+import io.quarkiverse.langchain4j.runtime.listeners.FirstChunkNotifier;
 import io.vertx.core.Context;
 
 /**
@@ -279,7 +280,7 @@ public class QuarkusAiServiceTokenStream implements TokenStream {
 
         try {
             // Some model do not support function calling with tool specifications
-            context.effectiveStreamingChatModel(methodCreateInfo, methodArgs).chat(chatRequest, handler);
+            FirstChunkNotifier.chat(context.effectiveStreamingChatModel(methodCreateInfo, methodArgs), chatRequest, handler);
         } catch (Exception e) {
             if (errorHandler != null) {
                 errorHandler.accept(e);

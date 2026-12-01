@@ -215,9 +215,13 @@ public class QuarkusAiServiceContext extends AiServiceContext {
      * that the model does not report. The upstream
      * implementation does not pass the method to the model, so the wrapped model is used by every {@code TokenStream}
      * method of the AI service, while the {@code Multi} methods, implemented in Quarkus, keep using the delegate.
+     * Otherwise, when the AI service has {@code TokenStream} methods, the model is only wrapped so that their calls are
+     * observed by the {@link io.quarkiverse.langchain4j.runtime.listeners.FirstChunkNotifier}, as the dispatching wrapper
+     * also does.
      */
     public void dispatchTokenStreamToolExecution(Collection<AiServiceMethodCreateInfo> methodCreateInfos) {
-        if (streamingChatModel == null || streamingChatModel instanceof ToolExecutionDispatchingStreamingChatModel) {
+        if (streamingChatModel == null || streamingChatModel instanceof ToolExecutionDispatchingStreamingChatModel
+                || streamingChatModel instanceof FirstChunkObservingStreamingChatModel) {
             return;
         }
         List<AiServiceMethodCreateInfo> tokenStreamMethodCreateInfos = new ArrayList<>();
@@ -232,6 +236,8 @@ public class QuarkusAiServiceContext extends AiServiceContext {
                 && (hasDynamicToolProvider() || executeToolsConcurrently))) {
             streamingChatModel = new ToolExecutionDispatchingStreamingChatModel(streamingChatModel, this,
                     tokenStreamMethodCreateInfos);
+        } else if (!tokenStreamMethodCreateInfos.isEmpty()) {
+            streamingChatModel = new FirstChunkObservingStreamingChatModel(streamingChatModel);
         }
     }
 
@@ -249,6 +255,9 @@ public class QuarkusAiServiceContext extends AiServiceContext {
 
     private StreamingChatModel unwrappedStreamingChatModel() {
         if (streamingChatModel instanceof ToolExecutionDispatchingStreamingChatModel wrapper) {
+            return wrapper.delegate();
+        }
+        if (streamingChatModel instanceof FirstChunkObservingStreamingChatModel wrapper) {
             return wrapper.delegate();
         }
         return streamingChatModel;

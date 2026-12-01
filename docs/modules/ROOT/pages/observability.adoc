@@ -74,6 +74,14 @@ gen_ai_client_token_usage_total{gen_ai_operation_name="chat",gen_ai_token_type="
 
 Other extensions can report their own cache token counts by exposing a `CacheTokenUsageExtractor` CDI bean.
 
+=== Time to first chunk
+
+For streaming AI service methods, returning `Multi` or `TokenStream`, each streamed model call also records the time
+from the request to the first chunk of the response in the `gen_ai.client.inference.time_to_first_chunk` timer. A chunk
+is any non-empty output: text, reasoning, or a tool call. The `gen_ai.response.model` tag is always `none`, as the first
+chunk arrives before the response metadata. The same value is recorded on the model span, see
+<<time-to-first-chunk-span>>.
+
 == Tracing
 
 Each AI method creates its own span using the `langchain4j.aiservices.$interface_name.$method_name` template for the name.
@@ -208,6 +216,18 @@ Gemini and Google GenAI count thinking tokens apart from the output tokens, so f
 the sum of both, while the `output` token metric and `ChatResponse#tokenUsage()` keep the output tokens without
 thinking.
 
+[[time-to-first-chunk-span]]
+=== Time to first chunk on chat model spans
+
+For streaming AI service methods, returning `Multi` or `TokenStream`, the chat model span carries
+`gen_ai.response.time_to_first_chunk`: the time from the request to the first chunk of the response, in seconds. A chunk
+is any non-empty output: text, reasoning, or a tool call. A response delivered without partial output has none. Each
+model call of a streamed invocation gets its own value, including the calls that follow tool executions.
+
+Other streamed calls are recorded when they are made through
+`io.quarkiverse.langchain4j.runtime.listeners.FirstChunkNotifier#chat`, provided the model notifies its listeners of the
+request on the calling thread, as the LangChain4j `StreamingChatModel` does.
+
 === Custom span data
 if you have the need for custom span data, you can simply add a bean implemtenting `ChatModelSpanContributor`.
 [source,java]
@@ -235,6 +255,18 @@ public class CustomSpanDataContributor implements ChatModelSpanContributor {
     public void onError(ChatModelErrorContext errorContext, Span currentSpan) {
         currentSpan.setAttribute("example", "failure");
     }
+}
+----
+
+For streamed calls, `onFirstChunk` is also called when the first chunk arrives, before `onResponse`. Its
+`ChatModelFirstChunkContext` carries the time the first chunk arrived and the time to first chunk, so a contributor can
+map them to a backend-specific attribute, such as the Langfuse completion start time:
+
+[source,java]
+----
+@Override
+public void onFirstChunk(ChatModelFirstChunkContext firstChunkContext, Span currentSpan) {
+    currentSpan.setAttribute("langfuse.observation.completion_start_time", firstChunkContext.firstChunkTime().toString());
 }
 ----
 

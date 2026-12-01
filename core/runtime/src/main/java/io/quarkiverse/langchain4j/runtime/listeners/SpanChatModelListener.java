@@ -1,5 +1,7 @@
 package io.quarkiverse.langchain4j.runtime.listeners;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 
@@ -14,6 +16,7 @@ import dev.langchain4j.model.chat.listener.ChatModelResponseContext;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.output.TokenUsage;
+import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.api.trace.Tracer;
 import io.opentelemetry.context.Scope;
@@ -35,6 +38,13 @@ public class SpanChatModelListener implements ChatModelListener {
     private static final String OTEL_SCOPE_KEY_NAME = "OTelScope";
     private static final String OTEL_SPAN_KEY_NAME = "OTelSpan";
     public static final String OTEL_PARENT_SPAN_KEY_NAME = "OTelParentSpan";
+
+    /**
+     * The time from the request to the first chunk of a streamed response, in seconds, as defined by the GenAI semantic
+     * conventions.
+     */
+    public static final AttributeKey<Double> TIME_TO_FIRST_CHUNK = AttributeKey
+            .doubleKey("gen_ai.response.time_to_first_chunk");
 
     private final Tracer tracer;
     private final CostEstimatorService costEstimatorService;
@@ -60,6 +70,7 @@ public class SpanChatModelListener implements ChatModelListener {
         ChatRequest request = requestContext.chatRequest();
         var attributes = requestContext.attributes();
         var parentSpan = Span.current();
+        long startNanos = System.nanoTime();
 
         Span span = tracer.spanBuilder("completion " + request.parameters().modelName())
                 .setAttribute("gen_ai.operation.name", "chat")
@@ -75,6 +86,26 @@ public class SpanChatModelListener implements ChatModelListener {
         attributes.put(OTEL_SCOPE_KEY_NAME, scope);
         attributes.put(OTEL_SPAN_KEY_NAME, span);
         notifyContributorsOnRequest(requestContext, span);
+        FirstChunkNotifier.onFirstChunk(new Runnable() {
+            @Override
+            public void run() {
+                onFirstChunk(requestContext, span, startNanos);
+            }
+        });
+    }
+
+    private void onFirstChunk(ChatModelRequestContext requestContext, Span span, long startNanos) {
+        Instant firstChunkTime = Instant.now();
+        Duration timeToFirstChunk = Duration.ofNanos(System.nanoTime() - startNanos);
+        span.setAttribute(TIME_TO_FIRST_CHUNK, timeToFirstChunk.toNanos() / 1e9);
+        var firstChunkContext = new DefaultChatModelFirstChunkContext(requestContext, firstChunkTime, timeToFirstChunk);
+        for (ChatModelSpanContributor contributor : chatModelSpanContributors) {
+            try {
+                contributor.onFirstChunk(firstChunkContext, span);
+            } catch (Exception ex) {
+                recordLogAndSwallow(span, ex);
+            }
+        }
     }
 
     @Override
