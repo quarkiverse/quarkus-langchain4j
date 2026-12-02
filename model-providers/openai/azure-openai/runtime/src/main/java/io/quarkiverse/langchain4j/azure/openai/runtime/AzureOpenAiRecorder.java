@@ -275,8 +275,12 @@ public class AzureOpenAiRecorder {
                     .modelName(imageModelConfig.modelName())
                     .configName(NamedConfigUtil.isDefault(configName) ? null : configName)
                     .size(imageModelConfig.size())
-                    .quality(imageModelConfig.quality())
+                    .quality(imageModelConfig.quality().orElse(null))
                     .user(imageModelConfig.user());
+
+            imageModelConfig.outputFormat().ifPresent(builder::outputFormat);
+            imageModelConfig.background().ifPresent(builder::background);
+            imageModelConfig.outputCompression().ifPresent(builder::outputCompression);
 
             // we persist if the directory was set explicitly and the boolean flag was not set to false
             // or if the boolean flag was set explicitly to true
