@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.CompletionStage;
 import java.util.function.BiFunction;
 
 import org.jboss.logging.Logger;
@@ -21,6 +22,7 @@ import dev.langchain4j.data.message.ImageContent;
 import dev.langchain4j.exception.ToolArgumentsException;
 import dev.langchain4j.internal.Json;
 import dev.langchain4j.invocation.InvocationContext;
+import dev.langchain4j.service.tool.ToolExecution;
 import dev.langchain4j.service.tool.ToolExecutionResult;
 import dev.langchain4j.service.tool.ToolExecutor;
 import io.quarkiverse.langchain4j.QuarkusJsonCodecFactory;
@@ -152,6 +154,41 @@ public class QuarkusToolExecutor implements ToolExecutor {
         }
     }
 
+    /**
+     * Whether the tool has a compensating action, a method annotated with {@code @CompensateFor} naming it.
+     */
+    public boolean hasCompensatingAction() {
+        return context.methodCreateInfo != null && context.methodCreateInfo.compensation() != null;
+    }
+
+    /**
+     * Runs the compensating action of the tool for the given execution: the method annotated with
+     * {@code @CompensateFor} is invoked with the execution itself, or with the arguments the tool was executed with.
+     * When the method returns a {@code Uni} or a {@code CompletionStage}, this method waits for it, like LangChain4j
+     * does for a {@code CompletionStage}: the tool is compensated when it completes, and a {@code Uni} does nothing
+     * until it is subscribed.
+     */
+    public void compensate(ToolExecution toolExecution) {
+        ToolMethodCreateInfo.Compensation compensation = context.methodCreateInfo.compensation();
+        Object[] params;
+        if (compensation.takesToolExecution()) {
+            params = new Object[] { toolExecution };
+        } else {
+            params = prepareArguments(toolExecution.request(), createInvokerInstance().methodMetadata(),
+                    toolExecution.invocationContext());
+        }
+        try {
+            Object result = createInvokerInstance(compensation.invokerClassName()).invoke(context.tool, params);
+            if (result instanceof Uni<?> uni) {
+                uni.await().indefinitely();
+            } else if (result instanceof CompletionStage<?> completionStage) {
+                completionStage.toCompletableFuture().join();
+            }
+        } catch (Exception e) {
+            sneakyThrow(e);
+        }
+    }
+
     private static <E extends Throwable> void sneakyThrow(Throwable e) throws E {
         throw (E) e;
     }
@@ -202,14 +239,18 @@ public class QuarkusToolExecutor implements ToolExecutor {
 
     // TODO: cache
     private ToolInvoker createInvokerInstance() {
+        return createInvokerInstance(context.toolInvokerName);
+    }
+
+    private static ToolInvoker createInvokerInstance(String invokerClassName) {
         ToolInvoker invokerInstance;
         try {
-            invokerInstance = (ToolInvoker) Class.forName(context.toolInvokerName, true, Thread.currentThread()
+            invokerInstance = (ToolInvoker) Class.forName(invokerClassName, true, Thread.currentThread()
                     .getContextClassLoader()).getConstructor().newInstance();
         } catch (ClassNotFoundException | NoSuchMethodException | InstantiationException | IllegalAccessException
                 | InvocationTargetException e) {
             throw new IllegalStateException(
-                    "Unable to create instance of '" + context.toolInvokerName
+                    "Unable to create instance of '" + invokerClassName
                             + "'. Please report this issue to the maintainers",
                     e);
         }

@@ -607,7 +607,7 @@ Each sub-agent is guarded by an `@ActivationCondition` method. Only the agent wh
 
 * An instance method of the agent class, or a `static` method of the agent interface
 * Must return `boolean`
-* Takes the `Class` of the sub-agent it guards as the annotation value
+* On a conditional agent, takes the `Class` of the sub-agent it guards as the annotation value. Without a value it is the condition of the agent declaring it, see <<_activation_condition_of_an_agent>>
 * Parameters are resolved from the `AgenticScope`
 
 ==== Router Pattern
@@ -651,6 +651,66 @@ ResultWithAgenticScope<String> result = expertRouterAgent.ask("I broke my leg wh
 RequestCategory category = result.agenticScope().readState("category"); // MEDICAL
 String response = result.result();
 ----
+
+=== Activation Condition of an Agent
+
+Any agent can declare the condition under which it runs, with an `@ActivationCondition` method without a value.
+When the agent is invoked as a sub-agent and the condition is `false`, the agent is skipped: it is not invoked, it writes nothing to the `AgenticScope`, and its workflow goes on with the next sub-agent.
+A skipped workflow invokes none of its sub-agents.
+
+On an agent class the condition is an instance method, which can use the beans injected in the agent:
+
+[source,java]
+----
+@ApplicationScoped
+public class StoryTranslator {
+
+    @Inject
+    PublishingSettings settings;
+
+    @UserMessage("Translate the following story to {{language}}: {{story}}")
+    @Agent(description = "Translates a story", outputKey = "story")
+    public native String translate(@V("story") String story, @V("language") String language);
+
+    @ActivationCondition(description = "the story is requested in another language")
+    boolean needed(@V("language") String language) {
+        return !settings.defaultLanguage().equals(language);
+    }
+}
+
+@ApplicationScoped
+public class StoryPublisher {
+
+    @SequenceAgent(outputKey = "story", subAgents = { CreativeWriter.class, StoryTranslator.class })
+    public native String publish(@V("topic") String topic, @V("language") String language);
+}
+----
+
+For a story requested in the default language the sequence skips the translator, and returns the story of the writer.
+
+On an agent interface the condition is a `static` method, which can receive CDI beans as parameters, see <<_using_cdi_beans_in_agent_methods>>:
+
+[source,java]
+----
+public interface StoryTranslator {
+
+    @UserMessage("Translate the following story to {{language}}: {{story}}")
+    @Agent(description = "Translates a story", outputKey = "story")
+    String translate(@V("story") String story, @V("language") String language);
+
+    @ActivationCondition(description = "the story is requested in another language")
+    static boolean needed(@V("language") String language, @CdiBean PublishingSettings settings) {
+        return !settings.defaultLanguage().equals(language);
+    }
+}
+----
+
+The condition of an agent:
+
+* is ignored when the agent is invoked directly, as the root of an agentic system
+* can be evaluated more than once for a single invocation of the agent, so it must be cheap and free of side effects
+* has a `description`, which tells why the agent was skipped in the log and in the `onAgentSkipped` notification of the `AgentListener` beans
+* is at most one per agent, the conditions inherited from its superclasses and interfaces included: two `@ActivationCondition` methods without a value for one agent fail the build, unless one overrides the other. A `@ConditionalAgent` has none, because there every condition names the sub-agents it activates
 
 == Pure Agentic Patterns
 
@@ -878,6 +938,58 @@ The `@ErrorHandler` method of an agent is not invoked when the agent runs as a s
 |`ErrorRecoveryResult.result(Object)`
 |Returns a fallback value, skipping the failed agent.
 |===
+
+=== Compensating Tool Executions
+
+The tools of the agents can have side effects, like a payment, that the failure of a later agent leaves in place.
+A workflow declaring `compensateOnError = true` undoes them: when one of its agents fails, the compensating actions of the tools that its agents executed until then are invoked, last executed first.
+
+[source,java]
+----
+@ApplicationScoped
+public class Checkout {
+
+    @SequenceAgent(outputKey = "shipping", compensateOnError = true,
+            subAgents = { PaymentAgent.class, ShippingAgent.class })
+    public native String checkout(@V("order") String order);
+}
+----
+
+The compensating action of a tool is a method annotated with `@CompensateFor` naming the tool, declared by the class that declares the tool.
+It takes the parameters of the tool, and receives the arguments of the execution to undo, or it takes the `ToolExecution` itself:
+
+[source,java]
+----
+@ApplicationScoped
+public class PaymentTools {
+
+    @Inject
+    PaymentGateway gateway;
+
+    @Tool("Charges the amount of an order")
+    public String charge(String orderId, double amount) {
+        return gateway.charge(orderId, amount);
+    }
+
+    @CompensateFor("charge")
+    void refund(String orderId, double amount) {
+        gateway.refund(orderId, amount);
+    }
+}
+----
+
+* The agents of the nested workflows are compensated too.
+* A failing tool starts the compensation as soon as it fails, also when its error is sent to the model and the agent goes on.
+* A tool without a compensating action is skipped.
+* A compensating method can return a `Uni` or a `CompletionStage`: the next compensating action runs when it completes.
+* When a compensating action fails, the failure is logged and the other ones still run.
+* The build fails when a `@CompensateFor` method names a tool that its class does not declare, takes other parameters, or returns a `Multi`.
+
+[NOTE]
+====
+The agent of a leaf sub-agent is its bean, shared by the workflows using it.
+So the compensation that one workflow enables on it also applies to the others: its tools are compensated when any of those workflows fails, even one that does not declare `compensateOnError`.
+====
 
 == Human-in-the-Loop
 
@@ -1443,6 +1555,10 @@ Quarkus validates agent configurations at build time, catching errors before the
 * An agent class can't declare both a `static` and an instance method with the same helper annotation, and an instance helper method can't be `private` or `final`
 * A `@RegisterAiService` attribute can't configure the same feature as an agentic supplier method, like `tools` with `@ToolsSupplier`
 * `@ExitCondition` and `@ActivationCondition` methods must return `boolean`
+* An `@ActivationCondition` with a value can only be declared on a `@ConditionalAgent`, where every `@ActivationCondition` must have one
+* An agent can't have more than one `@ActivationCondition` without a value, counting the ones it inherits from its superclasses and interfaces
+* A `static` `@ActivationCondition` method must be `public`, on the agent and on its supertypes: LangChain4j silently ignores any other one
+* A `@CompensateFor` method must be declared by the class of the tool it names, take the parameters of that tool or a `ToolExecution`, and not return a `Multi`
 * `@ErrorHandler` methods must take `ErrorContext` and return `ErrorRecoveryResult`
 * `@BeforeCall` methods must take `AgenticScope` and `@ChatMemoryProviderSupplier` methods must take the memory id as an `Object`
 * `@ParallelExecutor` methods must return `Executor`, and neither they nor `@A2AServerUrlSupplier` methods can have parameters
@@ -1509,7 +1625,7 @@ Quarkus validates agent configurations at build time, catching errors before the
 
 |`@ActivationCondition`
 |helper method
-|Conditional routing predicate (returns `boolean`).
+|With a value, on a `@ConditionalAgent`: the condition activating those sub-agents. Without a value: the condition under which the agent declaring it runs as a sub-agent. Returns `boolean`.
 |Values from the `AgenticScope`, and CDI beans.
 
 |`@ErrorHandler`

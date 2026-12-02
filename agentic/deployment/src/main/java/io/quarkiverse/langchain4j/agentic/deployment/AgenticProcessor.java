@@ -221,6 +221,12 @@ public class AgenticProcessor {
             }
         }
 
+        for (ClassInfo classInfo : classToNonAiAgentMethodsMap.keySet()) {
+            if (!classInfo.name().toString().startsWith(AGENTIC_PACKAGE_PREFIX)) {
+                validateActivationConditionUsage(classInfo, index);
+            }
+        }
+
         Set<DotName> classBasedAgents = new HashSet<>();
         for (ClassInfo classInfo : ifaceToAgentMethodsMap.keySet()) {
             if (!classInfo.isInterface() && !classInfo.name().toString().startsWith(AGENTIC_PACKAGE_PREFIX)) {
@@ -308,7 +314,7 @@ public class AgenticProcessor {
         validateRegisterAiService(iface);
         validateDecisionAgent(item, index);
         validateA2AServerUrlSupplier(iface, index);
-        validateActivationCondition(iface);
+        validateActivationCondition(iface, index);
         validateAgentListenerSupplier(iface);
         validateBeforeCall(iface, index);
         validateChatMemoryProviderSupplier(iface, index);
@@ -416,7 +422,7 @@ public class AgenticProcessor {
         }
     }
 
-    private static void validateActivationCondition(ClassInfo iface) {
+    private static void validateActivationCondition(ClassInfo iface, IndexView index) {
         DotName annotationToValidate = AgenticLangChain4jDotNames.ACTIVATION_CONDITION;
         List<AnnotationInstance> instances = iface.annotations(annotationToValidate);
         for (AnnotationInstance instance : instances) {
@@ -429,6 +435,86 @@ public class AgenticProcessor {
             validateAllowedReturnTypes(method, Set.of(DotNames.PRIMITIVE_BOOLEAN),
                     annotationToValidate);
         }
+        validateActivationConditionUsage(iface, index);
+    }
+
+    /**
+     * Validates how the given agent type uses {@code @ActivationCondition}, with the rules that langchain4j-agentic
+     * applies when it creates the agent: a condition with a value belongs to a conditional agent, whose sub-agents it
+     * activates, and a condition without a value is the one of the agent itself, so an agent has at most one and a
+     * conditional agent has none. It applies to every kind of agent, the non-AI and human-in-the-loop classes included.
+     * <p>
+     * Like langchain4j-agentic, it looks at the conditions of the agent type, of its superclasses and of its
+     * interfaces: every static one, and the instance ones that a more specific type does not override with another
+     * condition.
+     */
+    private static void validateActivationConditionUsage(ClassInfo agentType, IndexView index) {
+        Set<ClassInfo> hierarchy = ValidationUtil.typeHierarchy(agentType, index);
+        boolean conditionalAgent = false;
+        for (ClassInfo type : hierarchy) {
+            if (!type.annotations(AgenticLangChain4jDotNames.CONDITIONAL_AGENT).isEmpty()) {
+                conditionalAgent = true;
+                break;
+            }
+        }
+        MethodInfo ownCondition = null;
+        Set<String> instanceConditions = new HashSet<>();
+        // the most specific types come first
+        for (ClassInfo type : hierarchy) {
+            for (AnnotationInstance instance : type.annotations(AgenticLangChain4jDotNames.ACTIVATION_CONDITION)) {
+                if (instance.target().kind() != AnnotationTarget.Kind.METHOD) {
+                    continue;
+                }
+                MethodInfo method = instance.target().asMethod();
+                boolean staticCondition = Modifier.isStatic(method.flags());
+                // Stopgap: langchain4j-agentic looks the static helpers up with Class.getMethods(), so it silently
+                // ignores one that is not public. Remove this check, its tests and its line in the documentation when
+                // the extension moves to a LangChain4j release that finds the non-public static helpers.
+                if (staticCondition && !Modifier.isPublic(method.flags())) {
+                    throw new IllegalConfigurationException(("The @ActivationCondition method '%s' of '%s' is static but "
+                            + "not public, so langchain4j-agentic would ignore it: make it public%s").formatted(
+                                    method.name(), type.name(),
+                                    type.isInterface() ? "" : ", or an instance method if the class is a bean"));
+                }
+                AnnotationValue subAgents = instance.value();
+                if (subAgents != null && subAgents.asClassArray().length > 0) {
+                    if (!conditionalAgent) {
+                        throw new IllegalConfigurationException(("The @ActivationCondition method '%s' of '%s' names the "
+                                + "sub-agents it activates, but '%s' is not a @ConditionalAgent: remove its value to make "
+                                + "it the activation condition of the agent itself").formatted(method.name(), type.name(),
+                                        agentType.name()));
+                    }
+                    continue;
+                }
+                if (conditionalAgent) {
+                    throw new IllegalConfigurationException(("The @ActivationCondition method '%s' of '%s' has no value, "
+                            + "but '%s' is a @ConditionalAgent, where every activation condition must name the sub-agents "
+                            + "it activates").formatted(method.name(), type.name(), agentType.name()));
+                }
+                if (!staticCondition && !instanceConditions.add(signature(method))) {
+                    // overridden by the condition of a more specific type, which is the one invoked
+                    continue;
+                }
+                // A static condition of a supertype counts too, as langchain4j-agentic collects them all. Review this
+                // with the stopgap above: the LangChain4j change that ends it also lets a static helper hide the
+                // inherited ones.
+                if (ownCondition != null) {
+                    throw new IllegalConfigurationException(("Only one @ActivationCondition method without a value is "
+                            + "allowed on an agent, but '%s' has '%s' of '%s' and '%s' of '%s'").formatted(agentType.name(),
+                                    ownCondition.name(), ownCondition.declaringClass().name(), method.name(),
+                                    type.name()));
+                }
+                ownCondition = method;
+            }
+        }
+    }
+
+    private static String signature(MethodInfo method) {
+        StringBuilder signature = new StringBuilder(method.name()).append('(');
+        for (Type parameterType : method.parameterTypes()) {
+            signature.append(parameterType.name()).append(',');
+        }
+        return signature.append(')').toString();
     }
 
     private void validateAgentListenerSupplier(ClassInfo iface) {
