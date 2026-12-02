@@ -7,8 +7,8 @@
     <version>999-SNAPSHOT</version>
     <relativePath>../../../pom.xml</relativePath>
   </parent>
-  <artifactId>quarkus-langchain4j-chat-scopes-websocket-deployment</artifactId>
-  <name>Quarkus LangChain4j - Chat Scopes Websockets - Deployment</name>
+  <artifactId>quarkus-langchain4j-chat-routes-websocket-deployment</artifactId>
+  <name>Quarkus LangChain4j - Chat Routes - Websockets Connector - Deployment</name>
   <dependencies>
     <dependency>
         <groupId>io.quarkus</groupId>
@@ -37,7 +37,7 @@
         </dependency>
         <dependency>
             <groupId>io.quarkiverse.langchain4j</groupId>
-            <artifactId>quarkus-langchain4j-chat-scopes-websocket</artifactId>
+            <artifactId>quarkus-langchain4j-chat-routes-websocket</artifactId>
             <version>${project.version}</version>
         </dependency>
         <!--- test dependencies-->

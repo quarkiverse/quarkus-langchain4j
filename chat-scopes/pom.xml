@@ -15,6 +15,7 @@
     <module>core</module>
     <module>passivation</module>
     <module>websocket</module>
+    <module>email</module>
   </modules>
 
 
