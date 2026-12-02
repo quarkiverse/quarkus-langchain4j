@@ -10,12 +10,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.Flow;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BiFunction;
 import java.util.function.Consumer;
 
 import javax.net.ssl.SSLContext;
 
+import jakarta.ws.rs.ProcessingException;
 import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.client.Client;
 import jakarta.ws.rs.client.Entity;
@@ -31,6 +34,7 @@ import org.jboss.resteasy.reactive.client.TlsConfig;
 import org.jboss.resteasy.reactive.client.impl.ClientBuilderImpl;
 import org.jboss.resteasy.reactive.client.impl.MultiInvoker;
 
+import dev.langchain4j.exception.TimeoutException;
 import dev.langchain4j.http.client.HttpClient;
 import dev.langchain4j.http.client.HttpRequest;
 import dev.langchain4j.http.client.SuccessfulHttpResponse;
@@ -170,11 +174,20 @@ public class JaxRsHttpClient implements HttpClient, AutoCloseable {
     public SuccessfulHttpResponse execute(HttpRequest request) {
         Invocation.Builder invocationBuilder = invocationBuilder(request);
 
-        Response response = switch (request.method()) {
-            case GET -> invocationBuilder.get();
-            case POST -> invocationBuilder.post(Entity.json(request.body()));
-            case DELETE -> invocationBuilder.delete();
-        };
+        Response response;
+        try {
+            response = switch (request.method()) {
+                case GET -> invocationBuilder.get();
+                case POST -> invocationBuilder.post(Entity.json(request.body()));
+                case DELETE -> invocationBuilder.delete();
+            };
+        } catch (ProcessingException e) {
+            Throwable mapped = toLangChain4jException(e);
+            if (mapped != e) {
+                throw (RuntimeException) mapped;
+            }
+            throw e;
+        }
 
         return toSuccessfulHttpResponse(response);
     }
@@ -187,7 +200,18 @@ public class JaxRsHttpClient implements HttpClient, AutoCloseable {
         Entity<?> entity = (request.body() != null) ? Entity.json(request.body()) : null;
 
         return invocationBuilder.rx().method(method, entity)
-                .thenApply(JaxRsHttpClient::toSuccessfulHttpResponse)
+                .handle(new BiFunction<Response, Throwable, SuccessfulHttpResponse>() {
+                    @Override
+                    public SuccessfulHttpResponse apply(Response response, Throwable failure) {
+                        if (failure != null) {
+                            Throwable cause = (failure instanceof CompletionException && failure.getCause() != null)
+                                    ? failure.getCause()
+                                    : failure;
+                            throw new CompletionException(toLangChain4jException(cause));
+                        }
+                        return toSuccessfulHttpResponse(response);
+                    }
+                })
                 .toCompletableFuture();
     }
 
@@ -233,15 +257,35 @@ public class JaxRsHttpClient implements HttpClient, AutoCloseable {
     }
 
     /**
-     * A non-2xx status on the streaming path surfaces as a {@link WebApplicationException} carrying the response. It is
-     * converted to the same {@link QuarkusHttpException} the blocking path throws, so that LangChain4j's exception
-     * mapper can turn it into the matching {@code InvalidRequestException}, {@code AuthenticationException}, ...
+     * Converts the failures of the REST client into the exceptions the other LangChain4j {@code HttpClient}
+     * implementations report, so that LangChain4j's exception mapper and the retry policy of a model see the same
+     * thing whatever the client:
+     * <ul>
+     * <li>a non-2xx status on the streaming path surfaces as a {@link WebApplicationException} carrying the response. It
+     * is converted to the same {@link QuarkusHttpException} the blocking path throws, so that the exception mapper can
+     * turn it into the matching {@code InvalidRequestException}, {@code AuthenticationException}, ...</li>
+     * <li>an exceeded read timeout surfaces as a {@link java.util.concurrent.TimeoutException} (wrapped in a
+     * {@link ProcessingException} on the blocking path). It becomes LangChain4j's {@link TimeoutException}, a
+     * {@code RetriableException} that applications can catch regardless of the HTTP client.</li>
+     * </ul>
      */
-    private static Throwable toHttpExceptionIfPossible(Throwable throwable) {
+    private static Throwable toLangChain4jException(Throwable throwable) {
         if (throwable instanceof WebApplicationException wae && wae.getResponse() != null) {
             return toHttpException(wae.getResponse());
         }
+        if (isTimeout(throwable)) {
+            return new TimeoutException(throwable);
+        }
         return throwable;
+    }
+
+    private static boolean isTimeout(Throwable throwable) {
+        for (Throwable t = throwable; t != null; t = (t.getCause() == t) ? null : t.getCause()) {
+            if (t instanceof java.util.concurrent.TimeoutException) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @Override
@@ -316,7 +360,7 @@ public class JaxRsHttpClient implements HttpClient, AutoCloseable {
                     public void onFailure(Throwable throwable) {
                         // onError and onClose are alternatives, as in every LangChain4j HttpClient: listeners such as
                         // the OpenAI streaming executor treat onClose as a successful end of the stream
-                        listener.onError(toHttpExceptionIfPossible(throwable));
+                        listener.onError(toLangChain4jException(throwable));
                     }
 
                     @Override
@@ -391,7 +435,7 @@ public class JaxRsHttpClient implements HttpClient, AutoCloseable {
                         // Nothing follows a cancellation, and a subscriber that only needs the status code cancels when
                         // it receives the event above: Mutiny would drop the failure and log it as an error.
                         if (!emitter.isCancelled()) {
-                            emitter.fail(toHttpExceptionIfPossible(failure));
+                            emitter.fail(toLangChain4jException(failure));
                         }
                     }
                 },
