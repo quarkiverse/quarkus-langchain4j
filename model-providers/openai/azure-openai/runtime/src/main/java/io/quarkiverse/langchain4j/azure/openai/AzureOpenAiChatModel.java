@@ -2,6 +2,7 @@ package io.quarkiverse.langchain4j.azure.openai;
 
 import static dev.langchain4j.internal.RetryUtils.withRetry;
 import static dev.langchain4j.internal.Utils.getOrDefault;
+import static dev.langchain4j.internal.Utils.isNullOrEmpty;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
 import static dev.langchain4j.model.openai.internal.OpenAiUtils.aiMessageFrom;
 import static dev.langchain4j.model.openai.internal.OpenAiUtils.finishReasonFrom;
@@ -27,6 +28,7 @@ import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.request.ChatRequestParameters;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.chat.response.ChatResponseMetadata;
+import dev.langchain4j.model.openai.OpenAiChatRequestParameters;
 import dev.langchain4j.model.openai.internal.OpenAiClient;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionRequest;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionResponse;
@@ -67,9 +69,11 @@ public class AzureOpenAiChatModel implements ChatModel {
     private final Integer seed;
     private final Double topP;
     private final Integer maxTokens;
+    private final Integer maxCompletionTokens;
     private final String reasoningEffort;
     private final Double presencePenalty;
     private final Double frequencyPenalty;
+    private final List<String> stop;
     private final Integer maxRetries;
     private final TokenCountEstimator tokenizer;
     private final ResponseFormat responseFormat;
@@ -86,9 +90,11 @@ public class AzureOpenAiChatModel implements ChatModel {
             Integer seed,
             Double topP,
             Integer maxTokens,
+            Integer maxCompletionTokens,
             String reasoningEffort,
             Double presencePenalty,
             Double frequencyPenalty,
+            List<String> stop,
             Duration timeout,
             Integer maxRetries,
             Proxy proxy,
@@ -124,9 +130,11 @@ public class AzureOpenAiChatModel implements ChatModel {
         this.seed = seed;
         this.topP = topP;
         this.maxTokens = maxTokens;
+        this.maxCompletionTokens = maxCompletionTokens;
         this.reasoningEffort = reasoningEffort;
         this.presencePenalty = presencePenalty;
         this.frequencyPenalty = frequencyPenalty;
+        this.stop = isNullOrEmpty(stop) ? null : List.copyOf(stop);
         this.maxRetries = getOrDefault(maxRetries, 1);
         if (this.maxRetries < 1) {
             throw new IllegalArgumentException("max-retries must be at least 1");
@@ -136,13 +144,16 @@ public class AzureOpenAiChatModel implements ChatModel {
                 : ResponseFormat.builder()
                         .type(ResponseFormatType.valueOf(responseFormat.toUpperCase(Locale.ROOT)))
                         .build();
-        this.defaultRequestParameters = ChatRequestParameters.builder()
+        // the openai-specific type carries max_completion_tokens, so a value set on the request overrides the configured one
+        this.defaultRequestParameters = OpenAiChatRequestParameters.builder()
                 .modelName(modelName)
+                .maxCompletionTokens(maxCompletionTokens)
                 .temperature(temperature)
                 .topP(topP)
                 .maxOutputTokens(maxTokens)
                 .presencePenalty(presencePenalty)
                 .frequencyPenalty(frequencyPenalty)
+                .stopSequences(this.stop)
                 .build();
     }
 
@@ -165,6 +176,12 @@ public class AzureOpenAiChatModel implements ChatModel {
         return defaultRequestParameters;
     }
 
+    private Integer maxCompletionTokens(ChatRequestParameters parameters) {
+        return parameters instanceof OpenAiChatRequestParameters openAiParameters
+                ? getOrDefault(openAiParameters.maxCompletionTokens(), maxCompletionTokens)
+                : maxCompletionTokens;
+    }
+
     @Override
     public ModelProvider provider() {
         return ModelProvider.AZURE_OPEN_AI;
@@ -182,9 +199,11 @@ public class AzureOpenAiChatModel implements ChatModel {
                 .seed(seed)
                 .topP(getOrDefault(parameters.topP(), topP))
                 .maxTokens(getOrDefault(parameters.maxOutputTokens(), maxTokens))
+                .maxCompletionTokens(maxCompletionTokens(parameters))
                 .reasoningEffort(reasoningEffort)
                 .presencePenalty(getOrDefault(parameters.presencePenalty(), presencePenalty))
                 .frequencyPenalty(getOrDefault(parameters.frequencyPenalty(), frequencyPenalty))
+                .stop(isNullOrEmpty(parameters.stopSequences()) ? stop : parameters.stopSequences())
                 .responseFormat(responseFormat);
 
         if (usesV1Endpoint()) {
@@ -256,9 +275,11 @@ public class AzureOpenAiChatModel implements ChatModel {
         private Integer seed;
         private Double topP;
         private Integer maxTokens;
+        private Integer maxCompletionTokens;
         private String reasoningEffort;
         private Double presencePenalty;
         private Double frequencyPenalty;
+        private List<String> stop;
         private Duration timeout;
         private Integer maxRetries;
         private Proxy proxy;
@@ -343,6 +364,15 @@ public class AzureOpenAiChatModel implements ChatModel {
             return this;
         }
 
+        /**
+         * Sets {@code max_completion_tokens}, the upper bound for the generated tokens, including reasoning tokens.
+         * Reasoning models reject {@code max_tokens} and need this one instead.
+         */
+        public Builder maxCompletionTokens(Integer maxCompletionTokens) {
+            this.maxCompletionTokens = maxCompletionTokens;
+            return this;
+        }
+
         public Builder reasoningEffort(String reasoningEffort) {
             this.reasoningEffort = reasoningEffort;
             return this;
@@ -355,6 +385,11 @@ public class AzureOpenAiChatModel implements ChatModel {
 
         public Builder frequencyPenalty(Double frequencyPenalty) {
             this.frequencyPenalty = frequencyPenalty;
+            return this;
+        }
+
+        public Builder stop(List<String> stop) {
+            this.stop = stop;
             return this;
         }
 
@@ -409,9 +444,11 @@ public class AzureOpenAiChatModel implements ChatModel {
                     seed,
                     topP,
                     maxTokens,
+                    maxCompletionTokens,
                     reasoningEffort,
                     presencePenalty,
                     frequencyPenalty,
+                    stop,
                     timeout,
                     maxRetries,
                     proxy,
