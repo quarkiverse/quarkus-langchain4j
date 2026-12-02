@@ -7,7 +7,7 @@
     <relativePath>../../../pom.xml</relativePath>
     <version>999-SNAPSHOT</version>
   </parent>
-  <artifactId>quarkus-langchain4j-chat-scopes-websocket</artifactId>
+  <artifactId>quarkus-langchain4j-chat-routes-websocket</artifactId>
   <name>Quarkus LangChain4j - Chat Scopes - Websocket</name>
   <dependencies>
         <dependency>
