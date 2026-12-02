@@ -40,7 +40,6 @@ import io.quarkiverse.langchain4j.runtime.decision.ConfiguredThresholds;
 import io.quarkiverse.langchain4j.runtime.skills.SkillsConfigurator;
 import io.quarkus.arc.Arc;
 import io.quarkus.arc.ClientProxy;
-import io.quarkus.arc.InjectableInstance;
 import io.quarkus.arc.SyntheticCreationalContext;
 import io.quarkus.arc.runtime.BeanContainer;
 import io.quarkus.runtime.RuntimeValue;
@@ -221,17 +220,15 @@ public class AgenticRecorder {
     }
 
     /**
-     * Installs the application's {@link AgenticScopeStore} bean, if there is one, so that agentic scopes are persisted
-     * without calling {@link AgenticScopePersister#setStore(AgenticScopeStore)} manually. The store is static and
-     * langchain4j-agentic is not reloaded in dev mode, so it is removed again on shutdown.
+     * Installs the application's {@link AgenticScopeStore} bean, so that agentic scopes are persisted without calling
+     * {@link AgenticScopePersister#setStore(AgenticScopeStore)} manually. Only recorded when the application has such a
+     * bean. {@code setStore} is the only way langchain4j-agentic offers to set a store other than a
+     * {@link java.util.ServiceLoader} provider, and the store is static: langchain4j-agentic is not reloaded in dev
+     * mode, so it is removed again on shutdown.
      */
     @RuntimeInit
-    public void installAgenticScopeStore(ShutdownContext shutdownContext) {
-        InjectableInstance<AgenticScopeStore> stores = Arc.container().select(AgenticScopeStore.class);
-        if (stores.isUnsatisfied()) {
-            return;
-        }
-        AgenticScopePersister.setStore(stores.get());
+    public void installAgenticScopeStore(BeanContainer beanContainer, ShutdownContext shutdownContext) {
+        AgenticScopePersister.setStore(beanContainer.beanInstance(AgenticScopeStore.class));
         shutdownContext.addShutdownTask(() -> AgenticScopePersister.setStore(null));
     }
 

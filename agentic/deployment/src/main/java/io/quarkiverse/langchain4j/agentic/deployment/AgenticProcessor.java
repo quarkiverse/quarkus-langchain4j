@@ -89,6 +89,7 @@ import io.quarkus.arc.deployment.CustomScopeAnnotationsBuildItem;
 import io.quarkus.arc.deployment.GeneratedBeanBuildItem;
 import io.quarkus.arc.deployment.GeneratedBeanGizmoAdaptor;
 import io.quarkus.arc.deployment.InterceptorResolverBuildItem;
+import io.quarkus.arc.deployment.SynthesisFinishedBuildItem;
 import io.quarkus.arc.deployment.SyntheticBeanBuildItem;
 import io.quarkus.arc.deployment.SyntheticBeansRuntimeInitBuildItem;
 import io.quarkus.arc.deployment.UnremovableBeanBuildItem;
@@ -1017,8 +1018,12 @@ public class AgenticProcessor {
     @BuildStep
     @Record(ExecutionTime.RUNTIME_INIT)
     @Consume(SyntheticBeansRuntimeInitBuildItem.class)
-    void installAgenticScopeStore(AgenticRecorder recorder, ShutdownContextBuildItem shutdownContext) {
-        recorder.installAgenticScopeStore(shutdownContext);
+    void installAgenticScopeStore(AgenticRecorder recorder, SynthesisFinishedBuildItem synthesisFinished,
+            BeanContainerBuildItem beanContainer, ShutdownContextBuildItem shutdownContext) {
+        if (synthesisFinished.beanStream().withBeanType(AgenticScopeStore.class).isEmpty()) {
+            return;
+        }
+        recorder.installAgenticScopeStore(beanContainer.getValue(), shutdownContext);
     }
 
     /**
