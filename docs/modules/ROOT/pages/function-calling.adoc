@@ -36,6 +36,18 @@ public class Calculator {
 }
 ----
 
+The description can also be set with the `description` attribute, which reads better when other attributes are set too:
+
+[source,java]
+----
+@Tool(name = "string_length", description = "Calculates the length of a string")
+int stringLength(String s) {
+    return s.length();
+}
+----
+
+Set either `value` (the shorthand above) or `description`, not both: the build fails if both are set.
+
 You can expose multiple tool methods from a single CDI bean, but their method names must be unique across all tools.
 
 TIP: Tool method parameters must follow the snake_case naming convention to ensure compatibility with the LLM.
