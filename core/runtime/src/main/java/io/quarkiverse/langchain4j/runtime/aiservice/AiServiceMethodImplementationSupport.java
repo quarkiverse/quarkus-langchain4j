@@ -101,6 +101,8 @@ import dev.langchain4j.service.AiServiceTokenStreamParameters;
 import dev.langchain4j.service.Result;
 import dev.langchain4j.service.TokenStream;
 import dev.langchain4j.service.output.ServiceOutputParser;
+import dev.langchain4j.service.tool.AiServiceTool;
+import dev.langchain4j.service.tool.ToolCompensatingAction;
 import dev.langchain4j.service.tool.ToolExecution;
 import dev.langchain4j.service.tool.ToolExecutor;
 import dev.langchain4j.service.tool.ToolProvider;
@@ -124,6 +126,7 @@ import io.quarkiverse.langchain4j.runtime.aiservice.GuardrailsSupport.OutputGuar
 import io.quarkiverse.langchain4j.runtime.config.AiServiceConfig;
 import io.quarkiverse.langchain4j.runtime.skills.SkillsConfigurator;
 import io.quarkiverse.langchain4j.runtime.tool.QuarkusToolExecutor;
+import io.quarkiverse.langchain4j.runtime.tool.ToolCompensationDisabled;
 import io.quarkiverse.langchain4j.runtime.types.TypeSignatureParser;
 import io.quarkiverse.langchain4j.runtime.types.TypeUtil;
 import io.quarkiverse.langchain4j.spi.DefaultMemoryIdProvider;
@@ -695,13 +698,28 @@ public class AiServiceMethodImplementationSupport {
             Map<String, ToolExecutor> toolExecutors, Map<String, ReturnBehavior> toolReturnBehaviors,
             AtomicBoolean cancelled) {
         Map<String, ToolExecutor> invocationToolExecutors = cancelled == null ? toolExecutors : new HashMap<>();
+        // the tool loop finds the compensating action of a tool, which undoes an execution of it, in its AiServiceTool
+        Map<String, AiServiceTool> compensableTools = new HashMap<>();
+        boolean compensationDisabled = invocationContext.managedParameters() != null
+                && invocationContext.managedParameters().containsKey(ToolCompensationDisabled.class);
         for (Map.Entry<String, ToolExecutor> toolExecutor : toolExecutors.entrySet()) {
+            ToolExecutor invocationToolExecutor = cancelled == null ? toolExecutor.getValue()
+                    : new CancellableToolExecutor(toolExecutor.getValue(), cancelled);
+            if (cancelled != null) {
+                invocationToolExecutors.put(toolExecutor.getKey(), invocationToolExecutor);
+            }
             if (toolExecutor.getValue() instanceof QuarkusToolExecutor quarkusToolExecutor) {
                 toolReturnBehaviors.put(toolExecutor.getKey(), quarkusToolExecutor.returnBehavior());
-            }
-            if (cancelled != null) {
-                invocationToolExecutors.put(toolExecutor.getKey(),
-                        new CancellableToolExecutor(toolExecutor.getValue(), cancelled));
+                ToolCompensatingAction compensatingAction = compensationDisabled ? null
+                        : quarkusToolExecutor.compensatingAction();
+                if (compensatingAction != null) {
+                    compensableTools.put(toolExecutor.getKey(), AiServiceTool.builder()
+                            .toolSpecification(quarkusToolExecutor.getMethodCreateInfo().toolSpecification())
+                            .toolExecutor(invocationToolExecutor)
+                            .returnBehavior(quarkusToolExecutor.returnBehavior())
+                            .compensatingAction(compensatingAction)
+                            .build());
+                }
             }
         }
         List<ToolProvider> dynamicToolProviders = new ArrayList<>();
@@ -717,6 +735,7 @@ public class AiServiceMethodImplementationSupport {
                 .toolExecutors(invocationToolExecutors)
                 .returnBehaviors(toolReturnBehaviors)
                 .dynamicToolProviders(dynamicToolProviders)
+                .tools(compensableTools)
                 .build();
         if (context.toolSearchService != null) {
             // only the search tools are sent upfront: the tool loop adds the tools that the model finds with them

@@ -101,6 +101,7 @@ class ToolGuardrailServiceTest {
                 false,
                 null,
                 inputGuardrails,
-                outputGuardrails);
+                outputGuardrails,
+                null);
     }
 }
