@@ -607,7 +607,7 @@ Each sub-agent is guarded by an `@ActivationCondition` method. Only the agent wh
 
 * An instance method of the agent class, or a `static` method of the agent interface
 * Must return `boolean`
-* Takes the `Class` of the sub-agent it guards as the annotation value
+* On a conditional agent, takes the `Class` of the sub-agent it guards as the annotation value. Without a value it is the condition of the agent declaring it, see <<_activation_condition_of_an_agent>>
 * Parameters are resolved from the `AgenticScope`
 
 ==== Router Pattern
@@ -651,6 +651,66 @@ ResultWithAgenticScope<String> result = expertRouterAgent.ask("I broke my leg wh
 RequestCategory category = result.agenticScope().readState("category"); // MEDICAL
 String response = result.result();
 ----
+
+=== Activation Condition of an Agent
+
+Any agent can declare the condition under which it runs, with an `@ActivationCondition` method without a value.
+When the agent is invoked as a sub-agent and the condition is `false`, the agent is skipped: it is not invoked, it writes nothing to the `AgenticScope`, and its workflow goes on with the next sub-agent.
+A skipped workflow invokes none of its sub-agents.
+
+On an agent class the condition is an instance method, which can use the beans injected in the agent:
+
+[source,java]
+----
+@ApplicationScoped
+public class StoryTranslator {
+
+    @Inject
+    PublishingSettings settings;
+
+    @UserMessage("Translate the following story to {{language}}: {{story}}")
+    @Agent(description = "Translates a story", outputKey = "story")
+    public native String translate(@V("story") String story, @V("language") String language);
+
+    @ActivationCondition(description = "the story is requested in another language")
+    boolean needed(@V("language") String language) {
+        return !settings.defaultLanguage().equals(language);
+    }
+}
+
+@ApplicationScoped
+public class StoryPublisher {
+
+    @SequenceAgent(outputKey = "story", subAgents = { CreativeWriter.class, StoryTranslator.class })
+    public native String publish(@V("topic") String topic, @V("language") String language);
+}
+----
+
+For a story requested in the default language the sequence skips the translator, and returns the story of the writer.
+
+On an agent interface the condition is a `static` method, which can receive CDI beans as parameters, see <<_using_cdi_beans_in_agent_methods>>:
+
+[source,java]
+----
+public interface StoryTranslator {
+
+    @UserMessage("Translate the following story to {{language}}: {{story}}")
+    @Agent(description = "Translates a story", outputKey = "story")
+    String translate(@V("story") String story, @V("language") String language);
+
+    @ActivationCondition(description = "the story is requested in another language")
+    static boolean needed(@V("language") String language, @CdiBean PublishingSettings settings) {
+        return !settings.defaultLanguage().equals(language);
+    }
+}
+----
+
+The condition of an agent:
+
+* is ignored when the agent is invoked directly, as the root of an agentic system
+* can be evaluated more than once for a single invocation of the agent, so it must be cheap and free of side effects
+* has a `description`, which tells why the agent was skipped in the log and in the `onAgentSkipped` notification of the `AgentListener` beans
+* is at most one per agent, the conditions inherited from its superclasses and interfaces included: two `@ActivationCondition` methods without a value for one agent fail the build, unless one overrides the other. A `@ConditionalAgent` has none, because there every condition names the sub-agents it activates
 
 == Pure Agentic Patterns
 
@@ -1443,6 +1503,9 @@ Quarkus validates agent configurations at build time, catching errors before the
 * An agent class can't declare both a `static` and an instance method with the same helper annotation, and an instance helper method can't be `private` or `final`
 * A `@RegisterAiService` attribute can't configure the same feature as an agentic supplier method, like `tools` with `@ToolsSupplier`
 * `@ExitCondition` and `@ActivationCondition` methods must return `boolean`
+* An `@ActivationCondition` with a value can only be declared on a `@ConditionalAgent`, where every `@ActivationCondition` must have one
+* An agent can't have more than one `@ActivationCondition` without a value, counting the ones it inherits from its superclasses and interfaces
+* A `static` `@ActivationCondition` method must be `public`, on the agent and on its supertypes: LangChain4j silently ignores any other one
 * `@ErrorHandler` methods must take `ErrorContext` and return `ErrorRecoveryResult`
 * `@BeforeCall` methods must take `AgenticScope` and `@ChatMemoryProviderSupplier` methods must take the memory id as an `Object`
 * `@ParallelExecutor` methods must return `Executor`, and neither they nor `@A2AServerUrlSupplier` methods can have parameters
@@ -1509,7 +1572,7 @@ Quarkus validates agent configurations at build time, catching errors before the
 
 |`@ActivationCondition`
 |helper method
-|Conditional routing predicate (returns `boolean`).
+|With a value, on a `@ConditionalAgent`: the condition activating those sub-agents. Without a value: the condition under which the agent declaring it runs as a sub-agent. Returns `boolean`.
 |Values from the `AgenticScope`, and CDI beans.
 
 |`@ErrorHandler`
