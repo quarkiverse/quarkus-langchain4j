@@ -50,13 +50,13 @@ public class QuarkusAiServiceContext extends AiServiceContext {
     // needed by Arc
     public QuarkusAiServiceContext() {
         super(null);
-        this.toolService = new ToolService();
+        this.toolService = new QuarkusToolService();
         this.toolService.maxToolCallingRoundTrips(AiServiceConfig.DEFAULT_MAX_TOOL_CALLING_ROUND_TRIPS);
     }
 
     public QuarkusAiServiceContext(Class<?> aiServiceClass) {
         super(aiServiceClass);
-        this.toolService = new ToolService();
+        this.toolService = new QuarkusToolService();
         this.toolService.maxToolCallingRoundTrips(AiServiceConfig.DEFAULT_MAX_TOOL_CALLING_ROUND_TRIPS);
     }
 

@@ -939,6 +939,58 @@ The `@ErrorHandler` method of an agent is not invoked when the agent runs as a s
 |Returns a fallback value, skipping the failed agent.
 |===
 
+=== Compensating Tool Executions
+
+The tools of the agents can have side effects, like a payment, that the failure of a later agent leaves in place.
+A workflow declaring `compensateOnError = true` undoes them: when one of its agents fails, the compensating actions of the tools that its agents executed until then are invoked, last executed first.
+
+[source,java]
+----
+@ApplicationScoped
+public class Checkout {
+
+    @SequenceAgent(outputKey = "shipping", compensateOnError = true,
+            subAgents = { PaymentAgent.class, ShippingAgent.class })
+    public native String checkout(@V("order") String order);
+}
+----
+
+The compensating action of a tool is a method annotated with `@CompensateFor` naming the tool, declared by the class that declares the tool.
+It takes the parameters of the tool, and receives the arguments of the execution to undo, or it takes the `ToolExecution` itself:
+
+[source,java]
+----
+@ApplicationScoped
+public class PaymentTools {
+
+    @Inject
+    PaymentGateway gateway;
+
+    @Tool("Charges the amount of an order")
+    public String charge(String orderId, double amount) {
+        return gateway.charge(orderId, amount);
+    }
+
+    @CompensateFor("charge")
+    void refund(String orderId, double amount) {
+        gateway.refund(orderId, amount);
+    }
+}
+----
+
+* The agents of the nested workflows are compensated too.
+* A failing tool starts the compensation as soon as it fails, also when its error is sent to the model and the agent goes on.
+* A tool without a compensating action is skipped.
+* A compensating method can return a `Uni` or a `CompletionStage`: the next compensating action runs when it completes.
+* When a compensating action fails, the failure is logged and the other ones still run.
+* The build fails when a `@CompensateFor` method names a tool that its class does not declare, takes other parameters, or returns a `Multi`.
+
+[NOTE]
+====
+The agent of a leaf sub-agent is its bean, shared by the workflows using it.
+So the compensation that one workflow enables on it also applies to the others: its tools are compensated when any of those workflows fails, even one that does not declare `compensateOnError`.
+====
+
 == Human-in-the-Loop
 
 The `@HumanInTheLoop` annotation pauses workflow execution to wait for human input.
@@ -1506,6 +1558,7 @@ Quarkus validates agent configurations at build time, catching errors before the
 * An `@ActivationCondition` with a value can only be declared on a `@ConditionalAgent`, where every `@ActivationCondition` must have one
 * An agent can't have more than one `@ActivationCondition` without a value, counting the ones it inherits from its superclasses and interfaces
 * A `static` `@ActivationCondition` method must be `public`, on the agent and on its supertypes: LangChain4j silently ignores any other one
+* A `@CompensateFor` method must be declared by the class of the tool it names, take the parameters of that tool or a `ToolExecution`, and not return a `Multi`
 * `@ErrorHandler` methods must take `ErrorContext` and return `ErrorRecoveryResult`
 * `@BeforeCall` methods must take `AgenticScope` and `@ChatMemoryProviderSupplier` methods must take the memory id as an `Object`
 * `@ParallelExecutor` methods must return `Executor`, and neither they nor `@A2AServerUrlSupplier` methods can have parameters
