@@ -104,6 +104,7 @@ class ToolGuardrailServiceTest {
                 outputGuardrails,
                 false,
                 "TestTools",
-                java.util.List.of());
+                java.util.List.of(),
+                null);
     }
 }

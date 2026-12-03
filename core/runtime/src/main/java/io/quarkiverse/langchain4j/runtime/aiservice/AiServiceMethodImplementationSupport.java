@@ -829,7 +829,8 @@ public class AiServiceMethodImplementationSupport {
             toolSpecificationsByName.put(toolSpecification.name(), toolSpecification);
         }
         Map<String, ToolExecutor> invocationToolExecutors = new HashMap<>(toolExecutors);
-        // what the tool call policy decides with: whether a tool requires approval, and where it comes from
+        // what the tool call policy decides with: whether a tool requires approval, and where it comes from. The tool
+        // loop also finds in them the compensating action of a tool, which undoes an execution of it
         Map<String, AiServiceTool> tools = new HashMap<>();
         // the tool input guardrails run before the policy and the approval, as the ones of LangChain4j do
         Map<String, ToolGuardrailService.ToolKey> toolGuardrailKeys = new HashMap<>();
