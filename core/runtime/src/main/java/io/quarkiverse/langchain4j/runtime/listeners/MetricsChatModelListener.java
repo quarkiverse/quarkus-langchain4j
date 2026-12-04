@@ -67,6 +67,7 @@ public class MetricsChatModelListener implements ChatModelListener {
     private final Meter.MeterProvider<Counter> cacheCreationInputTokenUsage;
     private final Meter.MeterProvider<DistributionSummary> tokenUsageDistribution;
     private final Meter.MeterProvider<Timer> duration;
+    private final Meter.MeterProvider<Timer> timeToFirstChunk;
     private final Meter.MeterProvider<Counter> estimatedCost;
 
     public MetricsChatModelListener(CostEstimatorService costEstimatorService,
@@ -102,6 +103,10 @@ public class MetricsChatModelListener implements ChatModelListener {
                 .description("GenAI operation duration")
                 .tag("gen_ai.operation.name", "chat")
                 .withRegistry(Metrics.globalRegistry);
+        this.timeToFirstChunk = Timer.builder("gen_ai.client.inference.time_to_first_chunk")
+                .description("Time to the first chunk of a streamed response")
+                .tag("gen_ai.operation.name", "chat")
+                .withRegistry(Metrics.globalRegistry);
         this.estimatedCost = Counter.builder("gen_ai.client.estimated_cost")
                 .description("Estimated cost of the request")
                 .tag("gen_ai.operation.name", "chat")
@@ -113,6 +118,17 @@ public class MetricsChatModelListener implements ChatModelListener {
     public void onRequest(ChatModelRequestContext requestContext) {
         final long startTime = Clock.SYSTEM.monotonicTime();
         requestContext.attributes().put(START_TIME_KEY_NAME, startTime);
+        if (!FirstChunkNotifier.isObserving(requestContext)) {
+            return;
+        }
+        // the tags are built now, as the AI service context is not available on the thread delivering the chunk
+        Tags tags = buildTags(requestContext.chatRequest(), "none", requestContext.modelProvider(), "none");
+        FirstChunkNotifier.onFirstChunk(requestContext, new Runnable() {
+            @Override
+            public void run() {
+                timeToFirstChunk.withTags(tags).record(Clock.SYSTEM.monotonicTime() - startTime, TimeUnit.NANOSECONDS);
+            }
+        });
     }
 
     @Override

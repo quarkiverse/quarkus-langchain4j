@@ -57,6 +57,7 @@ import dev.langchain4j.service.tool.ToolExecutor;
 import dev.langchain4j.service.tool.ToolServiceContext;
 import dev.langchain4j.service.tool.search.ToolSearchService;
 import io.quarkiverse.langchain4j.runtime.ToolCallsLimitExceededException;
+import io.quarkiverse.langchain4j.runtime.listeners.FirstChunkNotifier;
 import io.quarkiverse.langchain4j.runtime.tool.QuarkusToolExecutor;
 import io.quarkus.virtual.threads.VirtualThreadsRecorder;
 import io.vertx.core.Context;
@@ -601,7 +602,7 @@ public class QuarkusAiServiceStreamingResponseHandler implements StreamingChatRe
                             cancelled, toolCallingRoundTripsLeft);
 
                     fireRequestIssuedEvent(chatRequest);
-                    effectiveStreamingChatModel.chat(chatRequest, handler);
+                    FirstChunkNotifier.chat(effectiveStreamingChatModel, chatRequest, handler);
                 }
             }, context.executeToolsConcurrently && aiMessage.toolExecutionRequests().size() > 1);
         } else {

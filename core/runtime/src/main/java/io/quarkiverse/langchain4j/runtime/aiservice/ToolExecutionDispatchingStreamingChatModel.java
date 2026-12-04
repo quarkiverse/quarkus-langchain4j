@@ -33,6 +33,7 @@ import dev.langchain4j.model.chat.response.PartialToolCall;
 import dev.langchain4j.model.chat.response.PartialToolCallContext;
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
 import dev.langchain4j.service.tool.ToolExecutor;
+import io.quarkiverse.langchain4j.runtime.listeners.FirstChunkNotifier;
 import io.quarkiverse.langchain4j.runtime.tool.QuarkusToolExecutor;
 import io.quarkiverse.langchain4j.runtime.tool.ToolMethodCreateInfo;
 import io.quarkus.virtual.threads.VirtualThreadsRecorder;
@@ -75,12 +76,13 @@ public class ToolExecutionDispatchingStreamingChatModel implements StreamingChat
 
     @Override
     public void chat(ChatRequest chatRequest, StreamingChatResponseHandler handler) {
-        delegate.chat(chatRequest, new ToolExecutionDispatchingHandler(handler, executesToolCalls(chatRequest)));
+        FirstChunkNotifier.chat(delegate, chatRequest,
+                new ToolExecutionDispatchingHandler(handler, executesToolCalls(chatRequest)));
     }
 
     @Override
     public void chat(ChatRequest chatRequest, ChatRequestOptions options, StreamingChatResponseHandler handler) {
-        delegate.chat(chatRequest, options,
+        FirstChunkNotifier.chat(delegate, chatRequest, options,
                 new ToolExecutionDispatchingHandler(handler, executesToolCalls(chatRequest)));
     }
 
