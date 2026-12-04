@@ -45,6 +45,7 @@ import org.objectweb.asm.Opcodes;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 
+import dev.langchain4j.agent.tool.CompensateFor;
 import dev.langchain4j.agent.tool.ReturnBehavior;
 import dev.langchain4j.agent.tool.SearchBehavior;
 import dev.langchain4j.agent.tool.Tool;
@@ -63,6 +64,7 @@ import dev.langchain4j.model.chat.request.json.JsonReferenceSchema;
 import dev.langchain4j.model.chat.request.json.JsonSchemaElement;
 import dev.langchain4j.model.chat.request.json.JsonStringSchema;
 import dev.langchain4j.model.output.structured.Description;
+import dev.langchain4j.service.tool.ToolExecution;
 import io.quarkiverse.langchain4j.deployment.items.ToolMethodBuildItem;
 import io.quarkiverse.langchain4j.guardrails.ToolInputGuardrail;
 import io.quarkiverse.langchain4j.guardrails.ToolOutputGuardrail;
@@ -112,6 +114,8 @@ import tools.jackson.databind.ObjectMapper;
 public class ToolProcessor {
 
     private static final DotName TOOL = DotName.createSimple(Tool.class);
+    private static final DotName COMPENSATE_FOR = DotName.createSimple(CompensateFor.class);
+    private static final DotName TOOL_EXECUTION = DotName.createSimple(ToolExecution.class);
 
     private static final DotName TOOL_MEMORY_ID = DotName.createSimple(ToolMemoryId.class);
     private static final DotName JSON_IGNORE = DotName.createSimple(JsonIgnore.class);
@@ -260,6 +264,7 @@ public class ToolProcessor {
 
         List<String> generatedInvokerClasses = new ArrayList<>();
         List<String> generatedArgumentMapperClasses = new ArrayList<>();
+        Map<DotName, Map<String, MethodInfo>> compensatingMethodsPerClass = compensatingMethodsPerClass(index);
 
         if (!instances.isEmpty()) {
             Predicate<ClassInfo> preventToolValidationError = (ci) -> false;
@@ -307,6 +312,13 @@ public class ToolProcessor {
 
                 List<MethodInfo> toolMethods = entry.getValue();
                 List<MethodInfo> privateMethods = new ArrayList<>();
+                Map<String, MethodInfo> compensatingMethods = compensatingMethodsPerClass.getOrDefault(className,
+                        new HashMap<>());
+                for (MethodInfo compensatingMethod : compensatingMethods.values()) {
+                    if (Modifier.isPrivate(compensatingMethod.flags())) {
+                        privateMethods.add(compensatingMethod);
+                    }
+                }
                 Set<String> discoveredToolNames = new HashSet<>();
                 for (MethodInfo toolMethod : toolMethods) {
                     String toolName = resolveToolName(toolMethod);
@@ -482,12 +494,22 @@ public class ToolProcessor {
                     ToolInputGuardrailsLiteral inputGuardrails = gatherInputGuardrails(toolMethod);
                     ToolOutputGuardrailsLiteral outputGuardrails = gatherOutputGuardrails(toolMethod);
 
+                    ToolMethodCreateInfo.Compensation compensation = null;
+                    MethodInfo compensatingMethod = compensatingMethods.remove(toolName);
+                    if (compensatingMethod != null) {
+                        compensation = compensation(toolName, toolMethod, compensatingMethod, classOutput, validationErrors);
+                        if (compensation != null) {
+                            generatedInvokerClasses.add(compensation.invokerClassName());
+                        }
+                    }
+
                     ToolMethodCreateInfo methodCreateInfo = new ToolMethodCreateInfo(
                             toolMethod.name(), invokerClassName,
                             toolSpecification, argumentMapperClassName, determineExecutionModel(toolMethod),
                             returnsAsyncResult(toolMethod), returnBehaviorEnum,
                             inputGuardrails,
-                            outputGuardrails);
+                            outputGuardrails,
+                            compensation);
 
                     validateExecutionModel(methodCreateInfo, toolMethod, validationErrors);
                     validateGuardrails(toolMethod, inputGuardrails, outputGuardrails, index, validationErrors);
@@ -500,6 +522,17 @@ public class ToolProcessor {
             }
 
             propagateInheritedTools(index, methodsPerClass, metadata, toolMethodBuildItemProducer);
+        }
+
+        for (Map<String, MethodInfo> compensatingMethods : compensatingMethodsPerClass.values()) {
+            for (var entry : compensatingMethods.entrySet()) {
+                MethodInfo compensatingMethod = entry.getValue();
+                validationErrors.produce(new ValidationPhaseBuildItem.ValidationErrorBuildItem(new IllegalStateException(
+                        ("@CompensateFor(\"%s\") on method '%s#%s' references tool '%s', which is not a @Tool method of "
+                                + "that class: a compensating method is declared by the class that declares its tool")
+                                .formatted(entry.getKey(), compensatingMethod.declaringClass().name(),
+                                        compensatingMethod.name(), entry.getKey()))));
+            }
         }
 
         if (!generatedInvokerClasses.isEmpty()) {
@@ -517,6 +550,74 @@ public class ToolProcessor {
         }
 
         toolsMetadataProducer.produce(new ToolsMetadataBeforeRemovalBuildItem(metadata));
+    }
+
+    /**
+     * The methods annotated with {@code @CompensateFor}, by their declaring class and by the name of the tool they
+     * compensate. The maps are mutable: the method of a tool is removed when the tool is processed, so what is left
+     * names no tool.
+     */
+    private static Map<DotName, Map<String, MethodInfo>> compensatingMethodsPerClass(IndexView index) {
+        Map<DotName, Map<String, MethodInfo>> compensatingMethodsPerClass = new HashMap<>();
+        for (AnnotationInstance instance : index.getAnnotations(COMPENSATE_FOR)) {
+            if (instance.target().kind() != AnnotationTarget.Kind.METHOD) {
+                continue;
+            }
+            MethodInfo method = instance.target().asMethod();
+            Map<String, MethodInfo> compensatingMethods = compensatingMethodsPerClass.get(method.declaringClass().name());
+            if (compensatingMethods == null) {
+                compensatingMethods = new HashMap<>();
+                compensatingMethodsPerClass.put(method.declaringClass().name(), compensatingMethods);
+            }
+            compensatingMethods.put(instance.value().asString(), method);
+        }
+        return compensatingMethodsPerClass;
+    }
+
+    /**
+     * Generates the invoker of the compensating method of a tool, which takes the {@code ToolExecution} to compensate
+     * or the parameters of the tool, as in LangChain4j. The method can return a {@code Uni} or a
+     * {@code CompletionStage}, which the tool executor waits for, but not a {@code Multi}.
+     *
+     * @return the compensation of the tool, or {@code null} when the method has other parameters or returns a
+     *         {@code Multi}, which is reported as a validation error
+     */
+    private static ToolMethodCreateInfo.Compensation compensation(String toolName, MethodInfo toolMethod,
+            MethodInfo compensatingMethod, ClassOutput classOutput,
+            BuildProducer<ValidationPhaseBuildItem.ValidationErrorBuildItem> validationErrors) {
+        boolean takesToolExecution = compensatingMethod.parametersCount() == 1
+                && TOOL_EXECUTION.equals(compensatingMethod.parameterType(0).name());
+        if (!takesToolExecution && !haveSameParameterTypes(toolMethod, compensatingMethod)) {
+            validationErrors.produce(new ValidationPhaseBuildItem.ValidationErrorBuildItem(new IllegalStateException(
+                    ("@CompensateFor(\"%s\") on method '%s#%s' must have the same parameter types as tool '%s' or a "
+                            + "single ToolExecution parameter").formatted(toolName,
+                                    compensatingMethod.declaringClass().name(), compensatingMethod.name(), toolName))));
+            return null;
+        }
+        if (MULTI.equals(compensatingMethod.returnType().name())) {
+            validationErrors.produce(new ValidationPhaseBuildItem.ValidationErrorBuildItem(new IllegalStateException(
+                    ("@CompensateFor(\"%s\") on method '%s#%s' returns a Multi, which nothing subscribes to, so the tool "
+                            + "would never be compensated: return void, or a Uni or a CompletionStage that completes when "
+                            + "the tool is compensated").formatted(toolName, compensatingMethod.declaringClass().name(),
+                                    compensatingMethod.name()))));
+            return null;
+        }
+        // the invoker is only used to invoke the method: its metadata describe no parameter
+        String invokerClassName = generateInvoker(compensatingMethod, classOutput, Map.of(), null, null, null,
+                createUniqueSignature(compensatingMethod), Map.of());
+        return new ToolMethodCreateInfo.Compensation(invokerClassName, takesToolExecution);
+    }
+
+    private static boolean haveSameParameterTypes(MethodInfo first, MethodInfo second) {
+        if (first.parametersCount() != second.parametersCount()) {
+            return false;
+        }
+        for (int i = 0; i < first.parametersCount(); i++) {
+            if (!first.parameterType(i).name().equals(second.parameterType(i).name())) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static void propagateInheritedTools(IndexView index, Map<DotName, List<MethodInfo>> methodsPerClass,

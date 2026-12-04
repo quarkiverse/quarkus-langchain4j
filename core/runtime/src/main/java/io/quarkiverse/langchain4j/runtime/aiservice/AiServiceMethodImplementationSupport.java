@@ -638,11 +638,17 @@ public class AiServiceMethodImplementationSupport {
                 rawToolResults.add(toolExecutionResult);
 
                 anyToolErrored = anyToolErrored || toolExecutionResult.isError();
+                if (!toolExecutionResult.isError() && context.toolService instanceof QuarkusToolService quarkusToolService) {
+                    quarkusToolService.toolExecuted(toolExecutor, toolExecution);
+                }
                 if (toolExecutor instanceof QuarkusToolExecutor quarkusExecutor) {
                     returnBehaviors.add(quarkusExecutor.returnBehavior());
                 } else {
                     returnBehaviors.add(toolReturnBehaviors.getOrDefault(toolExecutionRequest.name(), ReturnBehavior.TO_LLM));
                 }
+            }
+            if (anyToolErrored && context.toolService instanceof QuarkusToolService quarkusToolService) {
+                quarkusToolService.toolExecutionFailed(invocationContext);
             }
             for (ToolExecutionResultMessage toolResult : toolResults) {
                 committableChatMemory.add(toolResult);
