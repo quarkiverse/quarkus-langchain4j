@@ -225,13 +225,15 @@ public interface OpenAiRestApi {
     }
 
     /**
-     * Ensures that the terminal event sent by OpenAI is not processed (as it is not a valid json event)
+     * Ensures that the terminal event sent by OpenAI is not processed (as it is not a valid json event), nor are events
+     * without data, such as the comment-only keep-alives OpenRouter sends while the model is processing
      */
     class DoneFilter implements Predicate<SseEvent<String>> {
 
         @Override
         public boolean test(SseEvent<String> event) {
-            return !"[DONE]".equals(event.data());
+            String data = event.data();
+            return data != null && !data.isBlank() && !"[DONE]".equals(data);
         }
     }
 
