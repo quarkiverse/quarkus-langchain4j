@@ -91,7 +91,8 @@ public @interface RegisterAiService {
      * Defines the maximum number of sequential calls to tools while handling a single chat request.
      * If this number is exceeded, the chat request will fail.
      * If not specified (left to zero) for a specific AI service,
-     * the AI service will use the value of the common {@code quarkus.langchain4j.ai-service.max-tool-executions} property.
+     * the AI service will use the value of the common
+     * {@code quarkus.langchain4j.ai-service.max-tool-calling-round-trips} property.
      * If that property is unset too, the default is 10 invocations.
      *
      * @deprecated Use {@link #maxToolCallingRoundTrips()} instead.

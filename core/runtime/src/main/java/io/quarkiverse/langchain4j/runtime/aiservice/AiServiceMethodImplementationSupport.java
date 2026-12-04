@@ -127,6 +127,7 @@ import io.quarkiverse.langchain4j.runtime.QuarkusServiceOutputParser;
 import io.quarkiverse.langchain4j.runtime.ResponseSchemaUtil;
 import io.quarkiverse.langchain4j.runtime.ToolCallsLimitExceededException;
 import io.quarkiverse.langchain4j.runtime.aiservice.GuardrailsSupport.OutputGuardrailStreamingMapper;
+import io.quarkiverse.langchain4j.runtime.config.AiServiceConfig;
 import io.quarkiverse.langchain4j.runtime.skills.SkillsConfigurator;
 import io.quarkiverse.langchain4j.runtime.tool.QuarkusToolExecutor;
 import io.quarkiverse.langchain4j.runtime.types.TypeSignatureParser;
@@ -147,7 +148,6 @@ import io.vertx.core.Context;
 public class AiServiceMethodImplementationSupport {
 
     private static final Logger log = Logger.getLogger(AiServiceMethodImplementationSupport.class);
-    private static final int DEFAULT_MAX_SEQUENTIAL_TOOL_EXECUTIONS = 10;
     private static final int DEFAULT_MAX_TOOL_CALLS_PER_RESPONSE = 0;
     private static final boolean DEFAULT_EXECUTE_TOOLS_CONCURRENTLY = false;
     private static final List<DefaultMemoryIdProvider> DEFAULT_MEMORY_ID_PROVIDERS;
@@ -1493,8 +1493,8 @@ public class AiServiceMethodImplementationSupport {
 
     private static int getMaxSequentialToolExecutions() {
         return ConfigProvider.getConfig()
-                .getOptionalValue("quarkus.langchain4j.ai-service.max-tool-executions", Integer.class)
-                .orElse(DEFAULT_MAX_SEQUENTIAL_TOOL_EXECUTIONS);
+                .getOptionalValue("quarkus.langchain4j.ai-service.max-tool-calling-round-trips", Integer.class)
+                .orElse(AiServiceConfig.DEFAULT_MAX_TOOL_CALLING_ROUND_TRIPS);
     }
 
     private static int getMaxToolCallsPerResponse() {
