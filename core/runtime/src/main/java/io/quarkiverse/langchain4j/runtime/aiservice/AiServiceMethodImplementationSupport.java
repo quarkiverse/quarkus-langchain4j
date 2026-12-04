@@ -267,7 +267,7 @@ public class AiServiceMethodImplementationSupport {
 
         boolean supportsJsonSchema = supportsJsonSchema(context, methodCreateInfo, methodArgs);
 
-        UserMessage userMessage = prepareUserMessage(context, methodCreateInfo, methodArgs, supportsJsonSchema);
+        UserMessage userMessage = prepareUserMessage(context, methodCreateInfo, methodArgs, memoryId, supportsJsonSchema);
         Map<String, Object> templateVariables = getTemplateVariables(methodArgs, methodCreateInfo.getUserMessageInfo());
 
         Type returnType = methodCreateInfo.getReturnType();
@@ -1178,7 +1178,7 @@ public class AiServiceMethodImplementationSupport {
     }
 
     private static UserMessage prepareUserMessage(AiServiceContext context, AiServiceMethodCreateInfo createInfo,
-            Object[] methodArgs, boolean supportsJsonSchema) {
+            Object[] methodArgs, Object memoryId, boolean supportsJsonSchema) {
         AiServiceMethodCreateInfo.UserMessageInfo userMessageInfo = createInfo.getUserMessageInfo();
 
         String userName = null;
@@ -1250,6 +1250,26 @@ public class AiServiceMethodImplementationSupport {
             handleSpecialContentTypes(createInfo, methodArgs, finalContents);
             if (!finalContents.isEmpty()) {
                 return toUserMessage(userName, finalContents);
+            }
+
+            // the user message configured with AiServices.userMessage(...) or userMessageProvider(...),
+            // this mirrors the fallback of LangChain4j's getUserMessageTemplate
+            Optional<String> providedUserMessage = context.userMessageProvider.apply(memoryId);
+            if (providedUserMessage.isPresent()) {
+                // a method without a user message can only have template variables that the system message uses
+                Map<String, Object> templateVariables = new HashMap<>();
+                createInfo.getSystemMessageInfo().ifPresent(systemMessageInfo -> systemMessageInfo.nameToParamPosition()
+                        .forEach((name, position) -> {
+                            if (name != null) {
+                                templateVariables.put(name, transformTemplateParamValue(methodArgs[position]));
+                            }
+                        }));
+                String text = PromptTemplate.from(providedUserMessage.get()).apply(templateVariables).text();
+                if (createInfo.getResponseSchemaInfo().enabled() && !createInfo.getResponseSchemaInfo().isInSystemMessage()
+                        && !supportsJsonSchema) {
+                    text = text.concat(createInfo.getResponseSchemaInfo().outputFormatInstructions());
+                }
+                return toUserMessage(userName, List.of(TextContent.from(text)));
             }
 
             // create a user message that instructs the model to ignore it's content
