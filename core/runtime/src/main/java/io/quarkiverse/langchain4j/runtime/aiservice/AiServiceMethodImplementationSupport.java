@@ -104,6 +104,7 @@ import dev.langchain4j.service.AiServiceContext;
 import dev.langchain4j.service.AiServiceTokenStream;
 import dev.langchain4j.service.AiServiceTokenStreamParameters;
 import dev.langchain4j.service.Result;
+import dev.langchain4j.service.V;
 import dev.langchain4j.service.output.ServiceOutputParser;
 import dev.langchain4j.service.tool.BeforeToolExecution;
 import dev.langchain4j.service.tool.ToolErrorHandlerResult;
@@ -150,6 +151,7 @@ public class AiServiceMethodImplementationSupport {
     private static final int DEFAULT_MAX_SEQUENTIAL_TOOL_EXECUTIONS = 10;
     private static final int DEFAULT_MAX_TOOL_CALLS_PER_RESPONSE = 0;
     private static final boolean DEFAULT_EXECUTE_TOOLS_CONCURRENTLY = false;
+    private static final String USER_MESSAGE_ANNOTATION = "dev.langchain4j.service.UserMessage";
     private static final List<DefaultMemoryIdProvider> DEFAULT_MEMORY_ID_PROVIDERS;
 
     private static final ServiceOutputParser SERVICE_OUTPUT_PARSER = new QuarkusServiceOutputParser(); // TODO: this
@@ -1227,6 +1229,17 @@ public class AiServiceMethodImplementationSupport {
 
         } else if (userMessageInfo.paramPosition().isPresent()) {
             Integer paramIndex = userMessageInfo.paramPosition().get();
+            // like in LangChain4j, the argument is the user message only when it is annotated with @UserMessage or is the
+            // only argument of the method, without @V; otherwise a configured user message is used, if there is one
+            Set<String> annotationTypes = createInfo.getParameterInfo().get(paramIndex).annotationTypes();
+            if (!annotationTypes.contains(USER_MESSAGE_ANNOTATION)
+                    && (annotationTypes.contains(V.class.getName()) || createInfo.getParameterInfo().size() > 1)) {
+                Optional<String> providedUserMessage = context.userMessageProvider.apply(memoryId);
+                if (providedUserMessage.isPresent()) {
+                    return toProvidedUserMessage(providedUserMessage.get(), createInfo, methodArgs, userName,
+                            supportsJsonSchema);
+                }
+            }
             Object argValue = methodArgs[paramIndex];
             if (argValue == null) {
                 throw new IllegalArgumentException(
@@ -1256,25 +1269,32 @@ public class AiServiceMethodImplementationSupport {
             // this mirrors the fallback of LangChain4j's getUserMessageTemplate
             Optional<String> providedUserMessage = context.userMessageProvider.apply(memoryId);
             if (providedUserMessage.isPresent()) {
-                // a method without a user message can only have template variables that the system message uses
-                Map<String, Object> templateVariables = new HashMap<>();
-                createInfo.getSystemMessageInfo().ifPresent(systemMessageInfo -> systemMessageInfo.nameToParamPosition()
-                        .forEach((name, position) -> {
-                            if (name != null) {
-                                templateVariables.put(name, transformTemplateParamValue(methodArgs[position]));
-                            }
-                        }));
-                String text = PromptTemplate.from(providedUserMessage.get()).apply(templateVariables).text();
-                if (createInfo.getResponseSchemaInfo().enabled() && !createInfo.getResponseSchemaInfo().isInSystemMessage()
-                        && !supportsJsonSchema) {
-                    text = text.concat(createInfo.getResponseSchemaInfo().outputFormatInstructions());
-                }
-                return toUserMessage(userName, List.of(TextContent.from(text)));
+                return toProvidedUserMessage(providedUserMessage.get(), createInfo, methodArgs, userName,
+                        supportsJsonSchema);
             }
 
             // create a user message that instructs the model to ignore it's content
             return EmptyUserMessage.INSTANCE;
         }
+    }
+
+    private static UserMessage toProvidedUserMessage(String template, AiServiceMethodCreateInfo createInfo,
+            Object[] methodArgs, String userName, boolean supportsJsonSchema) {
+        Map<String, Object> templateVariables = new HashMap<>();
+        createInfo.getUserMessageInfo().nameToParamPosition().forEach((name, position) -> {
+            if (name != null) {
+                templateVariables.put(name, transformTemplateParamValue(methodArgs[position]));
+            }
+        });
+        String text = PromptTemplate.from(template).apply(templateVariables).text();
+        if (createInfo.getResponseSchemaInfo().enabled() && !createInfo.getResponseSchemaInfo().isInSystemMessage()
+                && !supportsJsonSchema) {
+            text = text.concat(createInfo.getResponseSchemaInfo().outputFormatInstructions());
+        }
+        List<Content> finalContents = new ArrayList<>();
+        finalContents.add(TextContent.from(text));
+        handleSpecialContentTypes(createInfo, methodArgs, finalContents);
+        return toUserMessage(userName, finalContents);
     }
 
     private static UserMessage toUserMessage(String userName, List<Content> finalContents) {

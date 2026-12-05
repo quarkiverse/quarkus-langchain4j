@@ -14,8 +14,12 @@ import org.jboss.shrinkwrap.api.spec.JavaArchive;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 
+import dev.langchain4j.data.image.Image;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.data.message.Content;
+import dev.langchain4j.data.message.ImageContent;
+import dev.langchain4j.data.message.TextContent;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
@@ -25,6 +29,7 @@ import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.service.AiServices;
 import dev.langchain4j.service.MemoryId;
 import dev.langchain4j.service.SystemMessage;
+import dev.langchain4j.service.UserName;
 import dev.langchain4j.service.V;
 import io.quarkiverse.langchain4j.RegisterAiService;
 import io.quarkus.test.QuarkusExtensionTest;
@@ -51,6 +56,36 @@ public class UserMessageProviderTest {
     public interface Greeter {
 
         String greet(@MemoryId String name);
+    }
+
+    @RegisterAiService(chatLanguageModelSupplier = RecordingChatModelSupplier.class)
+    public interface Teacher {
+
+        String explain(@V("topic") String topic);
+    }
+
+    @RegisterAiService(chatLanguageModelSupplier = RecordingChatModelSupplier.class)
+    public interface ConversationalTeacher {
+
+        String explain(@MemoryId String conversation, String topic);
+    }
+
+    @RegisterAiService(chatLanguageModelSupplier = RecordingChatModelSupplier.class)
+    public interface ImageDescriber {
+
+        String describe(@V("subject") String subject, Image image);
+    }
+
+    @RegisterAiService(chatLanguageModelSupplier = RecordingChatModelSupplier.class)
+    public interface Echo {
+
+        String echo(String it);
+    }
+
+    @RegisterAiService(chatLanguageModelSupplier = RecordingChatModelSupplier.class)
+    public interface NamedGreeter {
+
+        String greet(@UserName String user);
     }
 
     @RegisterAiService(chatLanguageModelSupplier = RecordingChatModelSupplier.class)
@@ -120,6 +155,91 @@ public class UserMessageProviderTest {
         assertThat(model.lastUserMessage).isEqualTo("Greet me as a pirate");
     }
 
+    @Test
+    @ActivateRequestContext
+    public void resolvesVParameterInConfiguredUserMessage() {
+        RecordingChatModel model = new RecordingChatModel();
+        Teacher teacher = AiServices.builder(Teacher.class)
+                .chatModel(model)
+                .userMessage("Explain {{topic}}")
+                .build();
+
+        teacher.explain("graphs");
+
+        assertThat(model.lastUserMessage).isEqualTo("Explain graphs");
+    }
+
+    @Test
+    @ActivateRequestContext
+    public void usesVParameterAsUserMessageWithoutConfiguredUserMessage() {
+        RecordingChatModel model = new RecordingChatModel();
+        Teacher teacher = AiServices.builder(Teacher.class)
+                .chatModel(model)
+                .build();
+
+        teacher.explain("graphs");
+
+        assertThat(model.lastUserMessage).isEqualTo("graphs");
+    }
+
+    @Test
+    @ActivateRequestContext
+    public void keepsUserNameWithConfiguredUserMessage() {
+        RecordingChatModel model = new RecordingChatModel();
+        NamedGreeter greeter = AiServices.builder(NamedGreeter.class)
+                .chatModel(model)
+                .userMessage("Hello")
+                .build();
+
+        greeter.greet("Alice");
+
+        assertThat(model.lastUserMessage).isEqualTo("Hello");
+        assertThat(model.lastUserName).isEqualTo("Alice");
+    }
+
+    @Test
+    @ActivateRequestContext
+    public void resolvesUnannotatedParameterInConfiguredUserMessage() {
+        RecordingChatModel model = new RecordingChatModel();
+        ConversationalTeacher teacher = AiServices.builder(ConversationalTeacher.class)
+                .chatModel(model)
+                .userMessage("Explain {{topic}}")
+                .build();
+
+        teacher.explain("conversation-1", "graphs");
+
+        assertThat(model.lastUserMessage).isEqualTo("Explain graphs");
+    }
+
+    @Test
+    @ActivateRequestContext
+    public void keepsImageWithConfiguredUserMessage() {
+        RecordingChatModel model = new RecordingChatModel();
+        ImageDescriber describer = AiServices.builder(ImageDescriber.class)
+                .chatModel(model)
+                .userMessage("Describe the {{subject}}")
+                .build();
+        Image image = Image.builder().url("https://example.com/cat.png").build();
+
+        describer.describe("cat", image);
+
+        assertThat(model.lastContents).containsExactly(TextContent.from("Describe the cat"), ImageContent.from(image));
+    }
+
+    @Test
+    @ActivateRequestContext
+    public void usesTheOnlyUnannotatedArgumentAsUserMessage() {
+        RecordingChatModel model = new RecordingChatModel();
+        Echo echo = AiServices.builder(Echo.class)
+                .chatModel(model)
+                .userMessage("Ignored")
+                .build();
+
+        echo.echo("hi");
+
+        assertThat(model.lastUserMessage).isEqualTo("hi");
+    }
+
     public static class RecordingChatModelSupplier implements Supplier<ChatModel> {
 
         @Override
@@ -131,11 +251,15 @@ public class UserMessageProviderTest {
     public static class RecordingChatModel implements ChatModel {
 
         volatile String lastUserMessage;
+        volatile String lastUserName;
+        volatile List<Content> lastContents;
 
         @Override
         public ChatResponse doChat(ChatRequest chatRequest) {
             UserMessage userMessage = (UserMessage) chatRequest.messages().get(chatRequest.messages().size() - 1);
-            lastUserMessage = userMessage.singleText();
+            lastContents = userMessage.contents();
+            lastUserMessage = ((TextContent) lastContents.get(0)).text();
+            lastUserName = userMessage.name();
             return ChatResponse.builder()
                     .aiMessage(AiMessage.from("{\"text\": \"ha\"}"))
                     .build();
