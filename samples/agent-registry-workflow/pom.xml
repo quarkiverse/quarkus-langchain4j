@@ -22,7 +22,7 @@
 		<quarkus-langchain4j.version>2.0.0</quarkus-langchain4j.version>
 		<a2a.version>1.5.1.Final</a2a.version>
 		<mcp-server.version>2.1.0</mcp-server.version>
-		<apicurio.version>3.3.5</apicurio.version>
+		<apicurio.version>3.3.6</apicurio.version>
 	</properties>
 	<dependencyManagement>
 		<dependencies>
