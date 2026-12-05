@@ -45,7 +45,9 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
+import org.eclipse.microprofile.config.Config;
 import org.eclipse.microprofile.config.ConfigProvider;
+import org.eclipse.microprofile.config.ConfigValue;
 import org.eclipse.microprofile.context.ManagedExecutor;
 import org.eclipse.microprofile.context.ThreadContext;
 import org.jboss.logging.Logger;
@@ -1492,9 +1494,31 @@ public class AiServiceMethodImplementationSupport {
     }
 
     private static int getMaxSequentialToolExecutions() {
-        return ConfigProvider.getConfig()
-                .getOptionalValue("quarkus.langchain4j.ai-service.max-tool-calling-round-trips", Integer.class)
-                .orElse(AiServiceConfig.DEFAULT_MAX_TOOL_CALLING_ROUND_TRIPS);
+        Config config = ConfigProvider.getConfig();
+        Optional<Integer> roundTrips = explicitlyConfigured(config,
+                "quarkus.langchain4j.ai-service.max-tool-calling-round-trips");
+        if (roundTrips.isPresent()) {
+            return roundTrips.get();
+        }
+        // keep honoring the deprecated key for applications that still use it
+        Optional<Integer> deprecated = explicitlyConfigured(config,
+                "quarkus.langchain4j.ai-service.max-tool-executions");
+        if (deprecated.isPresent()) {
+            return deprecated.get();
+        }
+        return AiServiceConfig.DEFAULT_MAX_TOOL_CALLING_ROUND_TRIPS;
+    }
+
+    /**
+     * Reads {@code name} only when it is explicitly configured. A value that comes from the config
+     * mapping defaults must not count, or it would shadow an explicitly configured deprecated key.
+     */
+    private static Optional<Integer> explicitlyConfigured(Config config, String name) {
+        ConfigValue value = config.getConfigValue(name);
+        if (value.getSourceName() == null || "DefaultValuesConfigSource".equals(value.getSourceName())) {
+            return Optional.empty();
+        }
+        return config.getOptionalValue(name, Integer.class);
     }
 
     private static int getMaxToolCallsPerResponse() {
