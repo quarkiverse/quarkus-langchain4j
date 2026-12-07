@@ -230,6 +230,7 @@ public class QuarkusAiServiceTokenStream implements TokenStream {
                     .toolSpecifications(effectiveToolSpecifications)
                     .build();
         }
+        chatRequest = context.chatRequestTransformer.apply(chatRequest, memoryId);
 
         int maxToolCallingRoundTrips;
         if (context.maxToolCallingRoundTrips != null && context.maxToolCallingRoundTrips > 0) {

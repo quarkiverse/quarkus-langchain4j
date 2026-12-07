@@ -724,10 +724,10 @@ public class AiServiceMethodImplementationSupport {
             Optional<ChatRequestParameters> userParams = findChatRequestParameters(methodCreateInfo, methodArgs);
             ChatRequestParameters effectiveParams = effectiveChatRequestParameters(defaultParams, userParams);
 
-            ChatRequest request = ChatRequest.builder()
+            ChatRequest request = context.chatRequestTransformer.apply(ChatRequest.builder()
                     .messages(committableChatMemory.messages())
                     .parameters(effectiveParams)
-                    .build();
+                    .build(), memoryId);
             response = effectiveChatModel.chat(request);
             log.debug("AI response obtained");
 
