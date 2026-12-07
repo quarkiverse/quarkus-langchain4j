@@ -571,10 +571,10 @@ public class QuarkusAiServiceStreamingResponseHandler implements StreamingChatRe
                             .findChatRequestParameters(methodCreateInfo, methodArgs);
                     ChatRequestParameters effectiveParams = effectiveChatRequestParameters(defaultParams, userParams);
 
-                    ChatRequest chatRequest = ChatRequest.builder()
+                    ChatRequest chatRequest = context.chatRequestTransformer.apply(ChatRequest.builder()
                             .messages(nextMessages)
                             .parameters(effectiveParams)
-                            .build();
+                            .build(), memoryId);
                     QuarkusAiServiceStreamingResponseHandler handler = new QuarkusAiServiceStreamingResponseHandler(
                             chatRequest,
                             context,
