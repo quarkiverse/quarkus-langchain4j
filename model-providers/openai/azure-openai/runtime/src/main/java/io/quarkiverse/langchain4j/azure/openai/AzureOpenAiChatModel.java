@@ -27,6 +27,7 @@ import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.request.ChatRequestParameters;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.chat.response.ChatResponseMetadata;
+import dev.langchain4j.model.openai.OpenAiChatRequestParameters;
 import dev.langchain4j.model.openai.internal.OpenAiClient;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionRequest;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionResponse;
@@ -136,8 +137,10 @@ public class AzureOpenAiChatModel implements ChatModel {
                 : ResponseFormat.builder()
                         .type(ResponseFormatType.valueOf(responseFormat.toUpperCase(Locale.ROOT)))
                         .build();
-        this.defaultRequestParameters = ChatRequestParameters.builder()
+        // the openai-specific type carries the seed, so a seed set on the request overrides the configured one
+        this.defaultRequestParameters = OpenAiChatRequestParameters.builder()
                 .modelName(modelName)
+                .seed(seed)
                 .temperature(temperature)
                 .topP(topP)
                 .maxOutputTokens(maxTokens)
@@ -165,6 +168,12 @@ public class AzureOpenAiChatModel implements ChatModel {
         return defaultRequestParameters;
     }
 
+    private Integer seed(ChatRequestParameters parameters) {
+        return parameters instanceof OpenAiChatRequestParameters openAiParameters
+                ? getOrDefault(openAiParameters.seed(), seed)
+                : seed;
+    }
+
     @Override
     public ModelProvider provider() {
         return ModelProvider.AZURE_OPEN_AI;
@@ -179,7 +188,7 @@ public class AzureOpenAiChatModel implements ChatModel {
         ChatCompletionRequest.Builder requestBuilder = ChatCompletionRequest.builder()
                 .messages(toOpenAiMessages(messages))
                 .temperature(getOrDefault(parameters.temperature(), temperature))
-                .seed(seed)
+                .seed(seed(parameters))
                 .topP(getOrDefault(parameters.topP(), topP))
                 .maxTokens(getOrDefault(parameters.maxOutputTokens(), maxTokens))
                 .reasoningEffort(reasoningEffort)
