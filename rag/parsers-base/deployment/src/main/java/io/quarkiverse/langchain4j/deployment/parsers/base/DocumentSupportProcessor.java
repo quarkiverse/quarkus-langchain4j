@@ -6,7 +6,6 @@ import java.util.stream.Stream;
 import org.apache.commons.compress.compressors.CompressorStreamFactory;
 import org.jboss.logmanager.Level;
 
-import dev.langchain4j.rag.query.transformer.CompressingQueryTransformer;
 import io.quarkiverse.langchain4j.deployment.items.InProcessEmbeddingBuildItem;
 import io.quarkus.bootstrap.classloading.QuarkusClassLoader;
 import io.quarkus.deployment.annotations.BuildProducer;
@@ -44,7 +43,6 @@ public class DocumentSupportProcessor {
                 .filter(QuarkusClassLoader::isClassPresentAtRuntime)
                 .map(RuntimeInitializedClassBuildItem::new).forEach(classProducer::produce);
 
-        classProducer.produce(new RuntimeInitializedClassBuildItem(CompressingQueryTransformer.class.getName()));
         classProducer.produce(new RuntimeInitializedClassBuildItem(CompressorStreamFactory.class.getName()));
         classProducer.produce(new RuntimeInitializedClassBuildItem(
                 "org.apache.commons.compress.compressors.zstandard.ZstdCompressorInputStream"));

@@ -37,6 +37,10 @@ import org.objectweb.asm.tree.analysis.Interpreter;
 import org.objectweb.asm.tree.analysis.SimpleVerifier;
 
 import dev.langchain4j.model.input.structured.StructuredPromptProcessor;
+import dev.langchain4j.rag.content.injector.DefaultContentInjector;
+import dev.langchain4j.rag.query.router.LanguageModelQueryRouter;
+import dev.langchain4j.rag.query.transformer.CompressingQueryTransformer;
+import dev.langchain4j.rag.query.transformer.ExpandingQueryTransformer;
 import io.quarkiverse.langchain4j.runtime.ResponseSchemaUtil;
 import io.quarkiverse.langchain4j.runtime.StructuredPromptsRecorder;
 import io.quarkiverse.langchain4j.runtime.prompt.Mappable;
@@ -68,7 +72,10 @@ public class PromptProcessor {
 
     @BuildStep
     public void nativeSupport(BuildProducer<RuntimeInitializedClassBuildItem> producer) {
-        producer.produce(new RuntimeInitializedClassBuildItem("dev.langchain4j.rag.content.injector.DefaultContentInjector"));
+        producer.produce(new RuntimeInitializedClassBuildItem(DefaultContentInjector.class.getName()));
+        producer.produce(new RuntimeInitializedClassBuildItem(LanguageModelQueryRouter.class.getName()));
+        producer.produce(new RuntimeInitializedClassBuildItem(CompressingQueryTransformer.class.getName()));
+        producer.produce(new RuntimeInitializedClassBuildItem(ExpandingQueryTransformer.class.getName()));
     }
 
     @BuildStep
