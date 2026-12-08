@@ -16,6 +16,7 @@
     <module>passivation</module>
     <module>websocket</module>
     <module>email</module>
+    <module>ssh</module>
   </modules>
 
 
