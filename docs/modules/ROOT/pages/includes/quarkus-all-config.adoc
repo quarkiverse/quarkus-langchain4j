@@ -11624,6 +11624,309 @@ endif::add-copy-button-to-env-var[]
 
 
 
+h|[.extension-name]##Quarkus LangChain4j - Chat Routes - Email Connector##
+h|Type
+h|Default
+
+a| [[quarkus-langchain4j-chat-routes-email_quarkus-chatroutes-email-enabled]] [.property-path]##link:#quarkus-langchain4j-chat-routes-email_quarkus-chatroutes-email-enabled[`+++quarkus.chatroutes.email.enabled+++`]##
+ifdef::add-copy-button-to-config-props[]
+config_property_copy_button:+++quarkus.chatroutes.email.enabled+++[]
+endif::add-copy-button-to-config-props[]
+
+
+[.description]
+--
+Whether the mailbox is polled. When disabled, no email is read and no reply is sent.
+
+
+ifdef::add-copy-button-to-env-var[]
+Environment variable: env_var_with_copy_button:+++QUARKUS_CHATROUTES_EMAIL_ENABLED+++[]
+endif::add-copy-button-to-env-var[]
+ifndef::add-copy-button-to-env-var[]
+Environment variable: `+++QUARKUS_CHATROUTES_EMAIL_ENABLED+++`
+endif::add-copy-button-to-env-var[]
+--
+|boolean
+|`+++true+++`
+
+a| [[quarkus-langchain4j-chat-routes-email_quarkus-chatroutes-email-poll-interval]] [.property-path]##link:#quarkus-langchain4j-chat-routes-email_quarkus-chatroutes-email-poll-interval[`+++quarkus.chatroutes.email.poll-interval+++`]##
+ifdef::add-copy-button-to-config-props[]
+config_property_copy_button:+++quarkus.chatroutes.email.poll-interval+++[]
+endif::add-copy-button-to-config-props[]
+
+
+[.description]
+--
+How often the mailbox is polled, for example `30s` or `5m`. Use `off` to stop the scheduled poll.
+
+This value is read by the scheduler, so it cannot be changed at runtime once the application started.
+
+
+ifdef::add-copy-button-to-env-var[]
+Environment variable: env_var_with_copy_button:+++QUARKUS_CHATROUTES_EMAIL_POLL_INTERVAL+++[]
+endif::add-copy-button-to-env-var[]
+ifndef::add-copy-button-to-env-var[]
+Environment variable: `+++QUARKUS_CHATROUTES_EMAIL_POLL_INTERVAL+++`
+endif::add-copy-button-to-env-var[]
+--
+|string
+|`+++30s+++`
+
+a| [[quarkus-langchain4j-chat-routes-email_quarkus-chatroutes-email-imap-host]] [.property-path]##link:#quarkus-langchain4j-chat-routes-email_quarkus-chatroutes-email-imap-host[`+++quarkus.chatroutes.email.imap.host+++`]##
+ifdef::add-copy-button-to-config-props[]
+config_property_copy_button:+++quarkus.chatroutes.email.imap.host+++[]
+endif::add-copy-button-to-config-props[]
+
+
+[.description]
+--
+The host of the IMAP server. Required when the connector is enabled.
+
+
+ifdef::add-copy-button-to-env-var[]
+Environment variable: env_var_with_copy_button:+++QUARKUS_CHATROUTES_EMAIL_IMAP_HOST+++[]
+endif::add-copy-button-to-env-var[]
+ifndef::add-copy-button-to-env-var[]
+Environment variable: `+++QUARKUS_CHATROUTES_EMAIL_IMAP_HOST+++`
+endif::add-copy-button-to-env-var[]
+--
+|string
+|
+
+a| [[quarkus-langchain4j-chat-routes-email_quarkus-chatroutes-email-imap-port]] [.property-path]##link:#quarkus-langchain4j-chat-routes-email_quarkus-chatroutes-email-imap-port[`+++quarkus.chatroutes.email.imap.port+++`]##
+ifdef::add-copy-button-to-config-props[]
+config_property_copy_button:+++quarkus.chatroutes.email.imap.port+++[]
+endif::add-copy-button-to-config-props[]
+
+
+[.description]
+--
+The port of the IMAP server.
+
+
+ifdef::add-copy-button-to-env-var[]
+Environment variable: env_var_with_copy_button:+++QUARKUS_CHATROUTES_EMAIL_IMAP_PORT+++[]
+endif::add-copy-button-to-env-var[]
+ifndef::add-copy-button-to-env-var[]
+Environment variable: `+++QUARKUS_CHATROUTES_EMAIL_IMAP_PORT+++`
+endif::add-copy-button-to-env-var[]
+--
+|int
+|`+++993 when ssl is enabled, 143 otherwise+++`
+
+a| [[quarkus-langchain4j-chat-routes-email_quarkus-chatroutes-email-imap-ssl]] [.property-path]##link:#quarkus-langchain4j-chat-routes-email_quarkus-chatroutes-email-imap-ssl[`+++quarkus.chatroutes.email.imap.ssl+++`]##
+ifdef::add-copy-button-to-config-props[]
+config_property_copy_button:+++quarkus.chatroutes.email.imap.ssl+++[]
+endif::add-copy-button-to-config-props[]
+
+
+[.description]
+--
+Whether the connection to the IMAP server uses SSL/TLS.
+
+
+ifdef::add-copy-button-to-env-var[]
+Environment variable: env_var_with_copy_button:+++QUARKUS_CHATROUTES_EMAIL_IMAP_SSL+++[]
+endif::add-copy-button-to-env-var[]
+ifndef::add-copy-button-to-env-var[]
+Environment variable: `+++QUARKUS_CHATROUTES_EMAIL_IMAP_SSL+++`
+endif::add-copy-button-to-env-var[]
+--
+|boolean
+|`+++true+++`
+
+a| [[quarkus-langchain4j-chat-routes-email_quarkus-chatroutes-email-imap-start-tls]] [.property-path]##link:#quarkus-langchain4j-chat-routes-email_quarkus-chatroutes-email-imap-start-tls[`+++quarkus.chatroutes.email.imap.start-tls+++`]##
+ifdef::add-copy-button-to-config-props[]
+config_property_copy_button:+++quarkus.chatroutes.email.imap.start-tls+++[]
+endif::add-copy-button-to-config-props[]
+
+
+[.description]
+--
+Whether STARTTLS is required when `ssl` is disabled.
+
+
+ifdef::add-copy-button-to-env-var[]
+Environment variable: env_var_with_copy_button:+++QUARKUS_CHATROUTES_EMAIL_IMAP_START_TLS+++[]
+endif::add-copy-button-to-env-var[]
+ifndef::add-copy-button-to-env-var[]
+Environment variable: `+++QUARKUS_CHATROUTES_EMAIL_IMAP_START_TLS+++`
+endif::add-copy-button-to-env-var[]
+--
+|boolean
+|`+++false+++`
+
+a| [[quarkus-langchain4j-chat-routes-email_quarkus-chatroutes-email-imap-username]] [.property-path]##link:#quarkus-langchain4j-chat-routes-email_quarkus-chatroutes-email-imap-username[`+++quarkus.chatroutes.email.imap.username+++`]##
+ifdef::add-copy-button-to-config-props[]
+config_property_copy_button:+++quarkus.chatroutes.email.imap.username+++[]
+endif::add-copy-button-to-config-props[]
+
+
+[.description]
+--
+The user name to log in to the IMAP server.
+
+
+ifdef::add-copy-button-to-env-var[]
+Environment variable: env_var_with_copy_button:+++QUARKUS_CHATROUTES_EMAIL_IMAP_USERNAME+++[]
+endif::add-copy-button-to-env-var[]
+ifndef::add-copy-button-to-env-var[]
+Environment variable: `+++QUARKUS_CHATROUTES_EMAIL_IMAP_USERNAME+++`
+endif::add-copy-button-to-env-var[]
+--
+|string
+|
+
+a| [[quarkus-langchain4j-chat-routes-email_quarkus-chatroutes-email-imap-credentials]] [.property-path]##link:#quarkus-langchain4j-chat-routes-email_quarkus-chatroutes-email-imap-credentials[`+++quarkus.chatroutes.email.imap.credentials+++`]##
+ifdef::add-copy-button-to-config-props[]
+config_property_copy_button:+++quarkus.chatroutes.email.imap.credentials+++[]
+endif::add-copy-button-to-config-props[]
+
+
+[.description]
+--
+The credentials to log in to the IMAP server: the password, or an OAuth2 access token when `mail.imaps.auth.mechanisms` (or `mail.imap.auth.mechanisms`) is set to `XOAUTH2` in `properties`.
+
+
+ifdef::add-copy-button-to-env-var[]
+Environment variable: env_var_with_copy_button:+++QUARKUS_CHATROUTES_EMAIL_IMAP_CREDENTIALS+++[]
+endif::add-copy-button-to-env-var[]
+ifndef::add-copy-button-to-env-var[]
+Environment variable: `+++QUARKUS_CHATROUTES_EMAIL_IMAP_CREDENTIALS+++`
+endif::add-copy-button-to-env-var[]
+--
+|string
+|
+
+a| [[quarkus-langchain4j-chat-routes-email_quarkus-chatroutes-email-imap-folder]] [.property-path]##link:#quarkus-langchain4j-chat-routes-email_quarkus-chatroutes-email-imap-folder[`+++quarkus.chatroutes.email.imap.folder+++`]##
+ifdef::add-copy-button-to-config-props[]
+config_property_copy_button:+++quarkus.chatroutes.email.imap.folder+++[]
+endif::add-copy-button-to-config-props[]
+
+
+[.description]
+--
+The folder incoming emails are read from. Only unread emails are processed, and each one is marked as read before it is processed.
+
+
+ifdef::add-copy-button-to-env-var[]
+Environment variable: env_var_with_copy_button:+++QUARKUS_CHATROUTES_EMAIL_IMAP_FOLDER+++[]
+endif::add-copy-button-to-env-var[]
+ifndef::add-copy-button-to-env-var[]
+Environment variable: `+++QUARKUS_CHATROUTES_EMAIL_IMAP_FOLDER+++`
+endif::add-copy-button-to-env-var[]
+--
+|string
+|`+++INBOX+++`
+
+a| [[quarkus-langchain4j-chat-routes-email_quarkus-chatroutes-email-imap-properties-property-name]] [.property-path]##link:#quarkus-langchain4j-chat-routes-email_quarkus-chatroutes-email-imap-properties-property-name[`+++quarkus.chatroutes.email.imap.properties."property-name"+++`]##
+ifdef::add-copy-button-to-config-props[]
+config_property_copy_button:+++quarkus.chatroutes.email.imap.properties."property-name"+++[]
+endif::add-copy-button-to-config-props[]
+
+
+[.description]
+--
+Additional Jakarta Mail session properties, such as `mail.imap.connectiontimeout`. They are passed as is and take precedence over the properties set from this configuration.
+
+
+ifdef::add-copy-button-to-env-var[]
+Environment variable: env_var_with_copy_button:+++QUARKUS_CHATROUTES_EMAIL_IMAP_PROPERTIES__PROPERTY_NAME_+++[]
+endif::add-copy-button-to-env-var[]
+ifndef::add-copy-button-to-env-var[]
+Environment variable: `+++QUARKUS_CHATROUTES_EMAIL_IMAP_PROPERTIES__PROPERTY_NAME_+++`
+endif::add-copy-button-to-env-var[]
+--
+|Map<String,String>
+|
+
+a| [[quarkus-langchain4j-chat-routes-email_quarkus-chatroutes-email-from]] [.property-path]##link:#quarkus-langchain4j-chat-routes-email_quarkus-chatroutes-email-from[`+++quarkus.chatroutes.email.from+++`]##
+ifdef::add-copy-button-to-config-props[]
+config_property_copy_button:+++quarkus.chatroutes.email.from+++[]
+endif::add-copy-button-to-config-props[]
+
+
+[.description]
+--
+The address replies are sent from. It is also used to recognize the application's own emails, so that they are never answered, and as the domain of the `Message-ID` of the replies.
+
+
+ifdef::add-copy-button-to-env-var[]
+Environment variable: env_var_with_copy_button:+++QUARKUS_CHATROUTES_EMAIL_FROM+++[]
+endif::add-copy-button-to-env-var[]
+ifndef::add-copy-button-to-env-var[]
+Environment variable: `+++QUARKUS_CHATROUTES_EMAIL_FROM+++`
+endif::add-copy-button-to-env-var[]
+--
+|string
+|`+++the value of quarkus.mailer.from+++`
+
+a| [[quarkus-langchain4j-chat-routes-email_quarkus-chatroutes-email-route]] [.property-path]##link:#quarkus-langchain4j-chat-routes-email_quarkus-chatroutes-email-route[`+++quarkus.chatroutes.email.route+++`]##
+ifdef::add-copy-button-to-config-props[]
+config_property_copy_button:+++quarkus.chatroutes.email.route+++[]
+endif::add-copy-button-to-config-props[]
+
+
+[.description]
+--
+The chat route an email that does not belong to an ongoing conversation starts on.
+
+
+ifdef::add-copy-button-to-env-var[]
+Environment variable: env_var_with_copy_button:+++QUARKUS_CHATROUTES_EMAIL_ROUTE+++[]
+endif::add-copy-button-to-env-var[]
+ifndef::add-copy-button-to-env-var[]
+Environment variable: `+++QUARKUS_CHATROUTES_EMAIL_ROUTE+++`
+endif::add-copy-button-to-env-var[]
+--
+|string
+|`+++the default chat route of the application+++`
+
+a| [[quarkus-langchain4j-chat-routes-email_quarkus-chatroutes-email-thread-secret]] [.property-path]##link:#quarkus-langchain4j-chat-routes-email_quarkus-chatroutes-email-thread-secret[`+++quarkus.chatroutes.email.thread-secret+++`]##
+ifdef::add-copy-button-to-config-props[]
+config_property_copy_button:+++quarkus.chatroutes.email.thread-secret+++[]
+endif::add-copy-button-to-config-props[]
+
+
+[.description]
+--
+The key that signs the conversation token of each reply. A reply to a reply is only accepted as part of the conversation when it comes from the address the conversation started with.
+
+Set it when chat scopes outlive the application, for instance with a passivation store, otherwise the replies to emails sent before a restart start new conversations.
+
+
+ifdef::add-copy-button-to-env-var[]
+Environment variable: env_var_with_copy_button:+++QUARKUS_CHATROUTES_EMAIL_THREAD_SECRET+++[]
+endif::add-copy-button-to-env-var[]
+ifndef::add-copy-button-to-env-var[]
+Environment variable: `+++QUARKUS_CHATROUTES_EMAIL_THREAD_SECRET+++`
+endif::add-copy-button-to-env-var[]
+--
+|string
+|`+++a random key generated at startup+++`
+
+a| [[quarkus-langchain4j-chat-routes-email_quarkus-chatroutes-email-conversation-timeout]] [.property-path]##link:#quarkus-langchain4j-chat-routes-email_quarkus-chatroutes-email-conversation-timeout[`+++quarkus.chatroutes.email.conversation-timeout+++`]##
+ifdef::add-copy-button-to-config-props[]
+config_property_copy_button:+++quarkus.chatroutes.email.conversation-timeout+++[]
+endif::add-copy-button-to-config-props[]
+
+
+[.description]
+--
+How long a conversation is kept after its last email. Its chat scope, with every chat scoped bean and chat memory it holds, is then destroyed, and a later reply in the thread starts a new conversation.
+
+
+ifdef::add-copy-button-to-env-var[]
+Environment variable: env_var_with_copy_button:+++QUARKUS_CHATROUTES_EMAIL_CONVERSATION_TIMEOUT+++[]
+endif::add-copy-button-to-env-var[]
+ifndef::add-copy-button-to-env-var[]
+Environment variable: `+++QUARKUS_CHATROUTES_EMAIL_CONVERSATION_TIMEOUT+++`
+endif::add-copy-button-to-env-var[]
+--
+|link:https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/Duration.html[Duration] link:#duration-note-anchor-all-config[icon:question-circle[title=More information about the Duration format]]
+|`+++7D+++`
+
+
 h|[.extension-name]##Quarkus LangChain4j - Chroma##
 h|Type
 h|Default

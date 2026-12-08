@@ -38,7 +38,7 @@
     <dependencies>
         <dependency>
             <groupId>io.quarkiverse.langchain4j</groupId>
-            <artifactId>quarkus-langchain4j-chat-scopes-websocket</artifactId>
+            <artifactId>quarkus-langchain4j-chat-routes-websocket</artifactId>
             <version>${quarkus-langchain4j.version}</version>
         </dependency>
        <dependency>

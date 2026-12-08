@@ -396,6 +396,72 @@ For `@InvocationScoped` beans a new default memory ID is generated for the top m
 The old default memory ID strategy for other CDI scopes (application, session, and request) still remains. For them, the default ID derives from the
 current CDI request context plus the FQN of the AiService method being invoked: `<requestContextId>#<FQN of Class>.<method-name>`.
 
+
+== New APIs for managing chat memory
+
+There's some new APIs for managing chat memory for your `@ChatScoped` and `@PerChatScoped` AiServices.
+
+[source,java]
+----
+public interface ChatScopeMemory {
+
+    /**
+     * Clears chat memory for chat scoped beans in the current chat scope only.
+     */
+    static void clearMemory() {
+    }
+
+    /**
+     * Schedule a wipe of chat memory for chat scoped beans in the current chat scope.
+     * Wipe will be performed just before the CDI request context is terminated.
+     */
+    static void scheduleWipe() {
+    }
+
+    /**
+     * Abort a scheduled wipe of chat memory for chat scoped beans in the current chat scope.
+     * An abort cannot be canceled.
+     */
+    static void abortWipe() {
+    }
+
+    /**
+     * Checks if a wipe of chat memory is scheduled for chat scoped beans in the current chat scope.
+     *
+     * @return true if a wipe is scheduled, false otherwise
+     */
+    static boolean wipeScheduled() {
+    }
+
+}
+----
+
+Call `clearMemory()` anytime and it will immediately clear any chat memory for any chat scoped AiService accessed within the current chat scope.
+
+The `scheduleWipe()` is useful when a `@Tool` method decides that chat memory should be cleared for the current chat scope.  You don't
+want to clear chat memory immediately within tool executions because the chat request and LLM need to know the history of tool invocations
+within the current chat request.  Instead, you `scheduleWipe()`.  This will clear chat memory for the current chat scope when the
+full AiService method call (the chat request) is complete.
+
+Another tool method call within a chat request might need to make sure that chat memory is never wiped, so it can call `abortWipe()` to ensure
+that no wipe ever happens within the chat request.
+
+== Chat Scope CDI Lifecyle events
+
+Chat scopes will synchronously fire off lifecycle events
+
+|===
+|Event Type|Description
+
+|ChatScopeStarted|Beginning of a scope or a subscope (via a push)
+|ChatScopeEnded|End of a scope (popped)
+|ChatScopeActivated|When the scope is activated (not begun!).  Happens every request.
+|ChatScopeDeactivated|When the scope is deactived (but not ended!).  Happens at end of every request.
+|===
+
+Each event class has access to the `ChatScope` in question.  From that object you can get the
+chat id, current route, and parent scope.
+
 == Chat invocation framework: `@ChatRoute`
 
 Chat scopes also comes with a chat invocation framework.  It provides a lot of structure for writing chat UI applications by allowing you to define chat endpoints and providing a local and remote client to synchronously and asynchronously invoke on those endpoints.  These endpoints are called chat routes and declared by applying the `@ChatRoute` annotation to any bean or AiService method.
@@ -899,7 +965,75 @@ public MyRoute {
 }
 ----
 
-=== Websocket Chat Routes
+=== Route exception handling
+
+If an exception is thrown from chat route code, the default behavior is that a `failure` event is sent
+back to the client and the client will abort with a failure exception.
+
+If you do not want an exception to cause a `failure` event, then the throw exception must be wrapped by
+or extended from `HandledApplicationException`  Sometimes you can handle an error condition by sending back an event to the client yourself.  At the same time
+you might be too far down the call stack.  In this case, use `HandledApplicationException`.time
+
+==== Exception Handlers
+
+You can set up exception handlers to catch exceptions thrown by your chat route methods by applying
+the `@ChatRouteExceptionHandler` annotation on a method.  This method must be a public method
+with 2 parameters.  The first parameter is the exception type you want to map to.  It can be a superclass
+(i.e. `RuntimeException`).  The second parameter must be a `ChatRouteContext`.  The method can
+be `static` or a member method.  If it is a member method, the class must be a CDI bean.
+
+The `@ChatRouteExceptionHandler` has a `value()` attribute.  If left unset, then the
+handler defined is a default handler for the entire application.  Otherwise, the values
+specified pertain to a chat route.  When the current chat route is set to one of the values on the
+annotation, that exception mapper will be triggered.
+
+Here's an example of some default handlers:
+[source,java]
+----
+import io.quarkiverse.langchain4j.chatscopes.ChatRouteExceptionHandler;
+import io.quarkiverse.langchain4j.chatscopes.ChatRouteContext;
+
+@ApplicationScoped
+public class MyDefaultHandlers {
+    @ChatRouteExceptionHandler
+    public void handleException(Exception ex, ChatRouteContext ctx) {
+        ctx.response().error(ex.getMessage());
+    }
+}
+
+public class NonBeanDefaultHandlers {
+    @ChatRouteExceptionHandler
+    public static void handleException(IllegalStateException ex, ChatRouteContext ctx) {
+        ctx.response().error("Weird state of things");
+    }
+}
+----
+
+Notice that `MyDefaultHandlers.handleException` is within a bean.  It also handles any
+exception type.  Notice that `NonBeanDefaultHandlers.handleException` is not a bean and has
+a static method for a handler.  If an `IllegalStateException` is thrown, then `NonBeanDefaultHandlers.handleException`
+will be called because it exactly matches the thrown exception type.
+
+Here's another example:
+[source,java]
+----
+import io.quarkiverse.langchain4j.chatscopes.ChatRouteExceptionHandler;
+import io.quarkiverse.langchain4j.chatscopes.ChatRouteContext;
+
+@ApplicationScoped
+public class SpecificChatRouteHandler {
+    @ChatRouteExceptionHandler("my-route-1", "my-route-2")
+    public void handleException(SecurityException ex, ChatRouteContext ctx) {
+        ctx.response().error(ex.getMessage());
+    }
+}
+
+----
+
+For the above example, if `SecurityException` is thrown, `SpecificChatRouteHandler.handleException`
+will be called if and only if the current route is `my-route-1` or `my-route-2`.
+
+=== Websocket Connector
 
 You can invoke on chat routes using Web Sockets.  Simply include the quarkus extension for it:
 
@@ -907,7 +1041,7 @@ You can invoke on chat routes using Web Sockets.  Simply include the quarkus ext
 ----
 <dependency>
    <groupId>io.quarkiverse.langchain4j</groupId>
-   <artifactId>quarkus-langchain4j-chat-scopes-websocket</artifactId>
+   <artifactId>quarkus-langchain4j-chat-routes-websocket</artifactId>
 </dependency>
 ----
 
@@ -915,7 +1049,7 @@ The URL for the web socket endpoint is `/_chat/routes`.  All communication with 
 JSON text messages so any event Java classes must be marshallable to JSON.  Jackson is used
 under the covers so you can tailor your event classes using Jackson annotations and APIs.
 
-=== Websocket Javascript client
+==== Javascript client
 
 Websocket chat routes automatically come with a javascript client whose code lives under this URL:
 
@@ -970,7 +1104,7 @@ function handleMessage(data) {
 `open()` connects to the chat routes of the server that served the page. Pass a url if you need to talk
 to a different one.
 
-==== Generated route module
+===== Generated route module
 
 Spelling out route names as strings is easy to get wrong. The extension also generates a module from the
 `@ChatRoute` methods it finds, under the specifier `@quarkiverse/chat-scopes-api`, with one entry per route:
@@ -1082,9 +1216,9 @@ ChatScopesClient.builder()
 ChatScopesClient.websocket
 ----
 
-=== Websocket Java client
+==== Websocket Java client
 
-A Websocket Java client comes with the `quarkus-langchain4j-chat-scopes-websocket` extension.  It looks
+A Websocket Java client comes with the `quarkus-langchain4j-chat-routes-websocket` extension.  It looks
 almost exactly like the local client API.  Let's change the local client example shown in that chapter to use
 websockets instead:
 
@@ -1388,145 +1522,206 @@ public interface WebsocketChatRoutes {
 }
 ----
 
-=== Securing chat routes
+==== Securing chat routes
 
-If using websockets, secure using link:https://quarkus.io/guides/websockets-next-reference#websocket-next-security[Quarkus Websocket Next mechanisms].
+When using websockets, secure using link:https://quarkus.io/guides/websockets-next-reference#websocket-next-security[Quarkus Websocket Next mechanisms].
 
 Place security annotations like `@RolesAllowed` on your `@ChatRoute` methods as needed.
 
-=== Route exception handling
+=== Email Connector
 
-If an exception is thrown from chat route code, the default behavior is that a `failure` event is sent
-back to the client and the client will abort with a failure exception.
+You can also serve chat routes over email.  Users write to a mailbox, and the application answers each email in
+the same email thread.  Include the quarkus extension for it:
 
-If you do not want an exception to cause a `failure` event, then the throw exception must be wrapped by
-or extended from `HandledApplicationException`  Sometimes you can handle an error condition by sending back an event to the client yourself.  At the same time
-you might be too far down the call stack.  In this case, use `HandledApplicationException`.time
+[source,xml]
+----
+<dependency>
+   <groupId>io.quarkiverse.langchain4j</groupId>
+   <artifactId>quarkus-langchain4j-chat-routes-email</artifactId>
+</dependency>
+----
 
-==== Exception Handlers
+The connector polls an IMAP mailbox for unread emails.  It runs a chat route for each one and sends back a single
+reply through the link:https://quarkus.io/guides/mailer[Quarkus Mailer].  The connector is only active when the
+application declares at least one `@ChatRoute`.
 
-You can set up exception handlers to catch exceptions thrown by your chat route methods by applying
-the `@ChatRouteExceptionHandler` annotation on a method.  This method must be a public method
-with 2 parameters.  The first parameter is the exception type you want to map to.  It can be a superclass
-(i.e. `RuntimeException`).  The second parameter must be a `ChatRouteContext`.  The method can
-be `static` or a member method.  If it is a member method, the class must be a CDI bean.
+[source,properties]
+----
+# where incoming emails are read from
+quarkus.chatroutes.email.imap.host=imap.example.com
+quarkus.chatroutes.email.imap.username=bot@example.com
+quarkus.chatroutes.email.imap.credentials=${IMAP_PASSWORD}
 
-The `@ChatRouteExceptionHandler` has a `value()` attribute.  If left unset, then the
-handler defined is a default handler for the entire application.  Otherwise, the values
-specified pertain to a chat route.  When the current chat route is set to one of the values on the
-annotation, that exception mapper will be triggered.
+# where replies are sent from, see the Quarkus Mailer guide
+quarkus.mailer.from=bot@example.com
+quarkus.mailer.host=smtp.example.com
+quarkus.mailer.port=465
+quarkus.mailer.tls=true
+quarkus.mailer.username=bot@example.com
+quarkus.mailer.password=${SMTP_PASSWORD}
+----
 
-Here's an example of some default handlers:
+The application fails to start if the connector is enabled and `quarkus.chatroutes.email.imap.host` is not set.
+Set `quarkus.chatroutes.email.enabled=false` to turn the connector off.
+
+NOTE: In dev and test mode the Quarkus Mailer does not send emails, it only logs them and keeps them in a
+`io.quarkus.mailer.MockMailbox`.  Set `quarkus.mailer.mock=false` to send real emails.
+
+==== Writing an email chat route
+
+An email chat route is an ordinary `@ChatRoute`.  The body of the email is the user message.  Quoted text from
+earlier emails ("On ... wrote:", lines starting with `>`) is removed before the route sees it.  The full email is available as an
+`io.quarkiverse.langchain4j.chatscopes.email.IncomingEmail` through a parameter named `email`:
+
 [source,java]
 ----
-import io.quarkiverse.langchain4j.chatscopes.ChatRouteExceptionHandler;
-import io.quarkiverse.langchain4j.chatscopes.ChatRouteContext;
+import io.quarkiverse.langchain4j.chatscopes.ChatRoute;
+import io.quarkiverse.langchain4j.chatscopes.DefaultChatRoute;
+import io.quarkiverse.langchain4j.chatscopes.email.IncomingEmail;
 
 @ApplicationScoped
-public class MyDefaultHandlers {
-    @ChatRouteExceptionHandler
-    public void handleException(Exception ex, ChatRouteContext ctx) {
-        ctx.response().error(ex.getMessage());
-    }
-}
+public class SupportBot {
 
-public class NonBeanDefaultHandlers {
-    @ChatRouteExceptionHandler
-    public static void handleException(IllegalStateException ex, ChatRouteContext ctx) {
-        ctx.response().error("Weird state of things");
+    @Inject
+    SupportAgent agent; // a @RegisterAiService with @ChatScoped memory
+
+    @ChatRoute("support")
+    @DefaultChatRoute
+    public String chat(@UserMessage String userMessage, IncomingEmail email) {
+        return agent.chat("Customer " + email.from() + " writes about '" + email.subject() + "': " + userMessage);
     }
 }
 ----
 
-Notice that `MyDefaultHandlers.handleException` is within a bean.  It also handles any
-exception type.  Notice that `NonBeanDefaultHandlers.handleException` is not a bean and has
-a static method for a handler.  If an `IllegalStateException` is thrown, then `NonBeanDefaultHandlers.handleException`
-will be called because it exactly matches the thrown exception type.
+`IncomingEmail` holds the sender address, the subject, the `Message-ID` and the text of the email.  You can
+also read it from an injected `ChatRouteContext` with
+`ctx.request().data(IncomingEmail.KEY, IncomingEmail.class)`.
 
-Here's another example:
+IMPORTANT: Parameters are matched by name, so the application must be compiled with the `-parameters` flag.
+Quarkus projects have it by default.
+
+A new email thread starts a new conversation on the route set by `quarkus.chatroutes.email.route`, or on the
+`@DefaultChatRoute` if that property is not set.  Inside the route, `@ChatScoped` beans and chat memory work just
+as they do with the other connectors.  The route can change the current route or push nested chat scopes, and the
+next email in the thread continues from there.
+
+==== What gets sent back
+
+An email gets exactly one reply.  The connector collects what the route sends and emails it as plain text when the
+route completes:
+
+* `Message` events, including a `String` returned by the route, are added to the reply, separated by a blank line.
+* `Stream` events, as from a route returning `Multi<String>`, are joined together into the reply.
+* Any other event type fails the route.  Do not send `Thinking`, `Console` or custom events from routes that
+email users will reach.
+
+The reply is sent to the `Reply-To` address of the email, or to its sender if there is none.  Its subject is the
+original one prefixed with `Re:`.  If the route sends nothing, no reply is sent.  If the route fails, no reply is
+sent either, and the error is logged.
+
+==== Email threads and conversations
+
+Each reply gets a `Message-ID` that contains the id of its chat scope.  When the user replies, their mail client
+puts that id in the `In-Reply-To` and `References` headers.  This is how the connector finds the conversation
+again, with nothing stored on the server.
+
+The id is signed with the sender's address.  Only the person the conversation started with can continue it.
+If someone else replies in the thread, for example a person in CC who received the reply, they start a new
+conversation of their own.  The signing key is set with `quarkus.chatroutes.email.thread-secret`.  When it is
+not set, a random key is generated at startup.  After a restart, replies to emails sent earlier then start new
+conversations.  Set a fixed secret when you use <<_passivating_chat_scopes,passivation>> so that conversations
+survive restarts.
+
+Email conversations have no natural end.  A conversation with no new email for
+`quarkus.chatroutes.email.conversation-timeout` (7 days by default) has its chat scope destroyed, together with its
+`@ChatScoped` beans and chat memory.  A later reply in that thread starts a new conversation.
+
+[WARNING]
+====
+Conversation timeouts are tracked in memory.  With a passivation store, conversations from before a restart are
+never timed out and stay in the store until it is cleaned up.
+====
+
+==== Mail loops
+
+Two bots answering each other's emails forever is a classic email failure, so the connector does not answer:
+
+* emails marked as automatic: an `Auto-Submitted` header other than `no`, `Precedence: bulk`, `junk`, `list` or
+`auto_reply`, or an `X-Autoreply` or `X-Autorespond` header;
+* emails from its own address (`quarkus.chatroutes.email.from`, or `quarkus.mailer.from`);
+* its own replies, recognized by their `Message-ID`;
+* emails with no sender.
+
+Its own replies carry `Auto-Submitted: auto-replied` so that out of office responders do not answer them.
+
+==== Mailbox handling
+
+The connector polls the `quarkus.chatroutes.email.imap.folder` folder (`INBOX` by default) every
+`quarkus.chatroutes.email.poll-interval` (`30s` by default).  Set it to `off` to turn off polling.  It only reads
+unread emails.  Each email is marked as read *before* its route runs, so an email the route fails on is not
+retried on every poll.  Emails are never deleted or moved.
+
+The connection uses SSL on port 993 by default.  Set `quarkus.chatroutes.email.imap.ssl=false` for plain IMAP on
+port 143, and add `quarkus.chatroutes.email.imap.start-tls=true` to require STARTTLS.  Any Jakarta Mail session
+property can be passed with `quarkus.chatroutes.email.imap.properties`, for instance:
+
+[source,properties]
+----
+quarkus.chatroutes.email.imap.properties."mail.imaps.timeout"=120000
+----
+
+`quarkus.chatroutes.email.imap.credentials` holds the password of the mailbox.  Mail providers that no longer
+accept passwords, such as Gmail and Microsoft 365, take an OAuth2 access token instead.  Put the token in
+`credentials` and switch the authentication mechanism to `XOAUTH2`:
+
+[source,properties]
+----
+quarkus.chatroutes.email.imap.username=bot@example.com
+quarkus.chatroutes.email.imap.credentials=${IMAP_ACCESS_TOKEN}
+quarkus.chatroutes.email.imap.properties."mail.imaps.auth.mechanisms"=XOAUTH2
+----
+
+The token is read once at startup and is not refreshed, so use this only with tokens that last as long as the
+application runs.
+
+==== Securing email chat routes
+
+Email has no authentication the connector can check.  The `From` header can be forged, so treat anyone who can
+send email to the mailbox as an anonymous user:
+
+* Do not give email routes tools or data that only some users should reach, unless the route checks
+`email.from()` against an allow list, and keep in mind that the address can still be forged.
+* Prefer a mailbox whose mail server checks SPF, DKIM and DMARC and rejects or quarantines the failures.
+
+Security annotations like `@RolesAllowed` do not apply, as there is no authenticated identity.
+
+==== Testing
+
+Point the connector at a test IMAP server such as link:https://greenmail-mail-test.github.io/greenmail/[GreenMail],
+set `quarkus.chatroutes.email.poll-interval=off`, and trigger a poll from the test.  Then check the replies in the
+`MockMailbox` of the Quarkus Mailer:
+
 [source,java]
 ----
-import io.quarkiverse.langchain4j.chatscopes.ChatRouteExceptionHandler;
-import io.quarkiverse.langchain4j.chatscopes.ChatRouteContext;
+@Inject
+io.quarkiverse.langchain4j.chatscopes.email.internal.MailboxPoller poller;
 
-@ApplicationScoped
-public class SpecificChatRouteHandler {
-    @ChatRouteExceptionHandler("my-route-1", "my-route-2")
-    public void handleException(SecurityException ex, ChatRouteContext ctx) {
-        ctx.response().error(ex.getMessage());
-    }
-}
+@Inject
+MockMailbox mailbox;
 
-----
+@Test
+public void answersEmail() throws Exception {
+    // deliver an email to the IMAP server first
+    poller.poll();
 
-For the above example, if `SecurityException` is thrown, `SpecificChatRouteHandler.handleException`
-will be called if and only if the current route is `my-route-1` or `my-route-2`.
-
-== New APIs for managing chat memory
-
-There's some new APIs for managing chat memory for your `@ChatScoped` and `@PerChatScoped` AiServices.
-
-[source,java]
-----
-public interface ChatScopeMemory {
-
-    /**
-     * Clears chat memory for chat scoped beans in the current chat scope only.
-     */
-    static void clearMemory() {
-    }
-
-    /**
-     * Schedule a wipe of chat memory for chat scoped beans in the current chat scope.
-     * Wipe will be performed just before the CDI request context is terminated.
-     */
-    static void scheduleWipe() {
-    }
-
-    /**
-     * Abort a scheduled wipe of chat memory for chat scoped beans in the current chat scope.
-     * An abort cannot be canceled.
-     */
-    static void abortWipe() {
-    }
-
-    /**
-     * Checks if a wipe of chat memory is scheduled for chat scoped beans in the current chat scope.
-     *
-     * @return true if a wipe is scheduled, false otherwise
-     */
-    static boolean wipeScheduled() {
-    }
-
+    Mail reply = mailbox.getMailsSentTo("alice@example.com").get(0);
+    assertEquals("Re: Hello", reply.getSubject());
 }
 ----
 
-Call `clearMemory()` anytime and it will immediately clear any chat memory for any chat scoped AiService accessed within the current chat scope.
+==== Configuration reference
 
-The `scheduleWipe()` is useful when a `@Tool` method decides that chat memory should be cleared for the current chat scope.  You don't
-want to clear chat memory immediately within tool executions because the chat request and LLM need to know the history of tool invocations
-within the current chat request.  Instead, you `scheduleWipe()`.  This will clear chat memory for the current chat scope when the
-full AiService method call (the chat request) is complete.
-
-Another tool method call within a chat request might need to make sure that chat memory is never wiped, so it can call `abortWipe()` to ensure
-that no wipe ever happens within the chat request.
-
-== Chat Scope CDI Lifecyle events
-
-Chat scopes will synchronously fire off lifecycle events
-
-|===
-|Event Type|Description
-
-|ChatScopeStarted|Beginning of a scope or a subscope (via a push)
-|ChatScopeEnded|End of a scope (popped)
-|ChatScopeActivated|When the scope is activated (not begun!).  Happens every request.
-|ChatScopeDeactivated|When the scope is deactived (but not ended!).  Happens at end of every request.
-|===
-
-Each event class has access to the `ChatScope` in question.  From that object you can get the
-chat id, current route, and parent scope.
-
+include::includes/quarkus-langchain4j-chat-routes-email.adoc[leveloffset=+1,opts=optional]
 
 == Example Patterns for using Chat Scopes
 
