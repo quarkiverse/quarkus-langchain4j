@@ -1723,6 +1723,196 @@ public void answersEmail() throws Exception {
 
 include::includes/quarkus-langchain4j-chat-routes-email.adoc[leveloffset=+1,opts=optional]
 
+=== SSH Connector
+
+You can also serve chat routes over SSH.  Users connect with any SSH client, `ssh -p 2222 alice@bot.example.com`,
+and chat with the application from their terminal.  Include the quarkus extension for it:
+
+[source,xml]
+----
+<dependency>
+   <groupId>io.quarkiverse.langchain4j</groupId>
+   <artifactId>quarkus-langchain4j-chat-routes-ssh</artifactId>
+</dependency>
+----
+
+The SSH server runs on the Netty event loops of the Quarkus Vert.x instance.  It is built on
+link:https://mina.apache.org/sshd-project/[Apache MINA SSHD], the SSH implementation the Vert.x shell uses, and the
+terminal is driven by the link:https://vertx.io/docs/vertx-shell/java/[Vert.x shell]: users get line editing and a
+history of the lines they typed.  The server is only started when the application declares at least one
+`@ChatRoute`.
+
+[source,properties]
+----
+quarkus.chatroutes.ssh.port=2222
+# keep the same host key across restarts, it is generated the first time
+quarkus.chatroutes.ssh.host-key=/var/lib/bot/ssh_host_key
+# let in the users whose public key is in this file
+quarkus.chatroutes.ssh.authorized-keys=/var/lib/bot/authorized_keys
+----
+
+The greeting written when a shell session starts, and the prompt written before each line, are read from the
+resources of the application, `src/main/resources/META-INF/ssh-greeting.txt` and
+`src/main/resources/META-INF/ssh-prompt.txt`.  Without them there is no greeting and the prompt is `>`.  A greeting can
+span several lines, the line feed ending the file is dropped, and a space is added after the prompt.  Use
+`quarkus.chatroutes.ssh.greeting-resource` and `quarkus.chatroutes.ssh.prompt-resource` to read them from other
+resources.  The application fails to start if a resource set by these properties does not exist.
+
+Both can be styled with ANSI escape sequences, written in the file with the ESC character itself (`0x1b`).  For
+instance, a `[echo]` prompt with `echo` in green:
+
+[source,shell]
+----
+printf '[\033[32mecho\033[0m]\n' > src/main/resources/META-INF/ssh-prompt.txt
+----
+
+The escape sequences of the prompt are only written when the client allocated a terminal.  A `PromptChange` prompt
+can hold them too.
+
+The application fails to start if the server is enabled and users have no way to log in, see
+<<_ssh_authentication,authentication>>.  Set `quarkus.chatroutes.ssh.enabled=false` to turn the connector off.
+
+==== Shell sessions and conversations
+
+Each SSH shell session is one conversation.  It starts on the route set by `quarkus.chatroutes.ssh.route`, or on
+the `@DefaultChatRoute` if that property is not set.  Each line the user types is the user message of an invocation
+of the current route of the conversation.  Inside the route, `@ChatScoped` beans and chat memory work just as they
+do with the other connectors.  The route can change the current route or push nested chat scopes, and the next line
+continues from there.
+
+The session, and the conversation with its `@ChatScoped` beans and chat memory, ends when the user types `/exit`
+or `/quit`, presses `Ctrl-D` on an empty line, presses `Ctrl-C`, or disconnects.  `Ctrl-C` works while a route is
+answering too: the session ends at once, and the conversation is destroyed when the route completes.  The server closes sessions that stay idle for
+`quarkus.chatroutes.ssh.idle-timeout` (10 minutes by default).
+
+A command passed to `ssh` is a one shot question.  It runs as the single message of a new conversation, and the
+session ends as soon as the route completes, with exit status `1` if the route failed.  When the client allocates a
+terminal, with `ssh -t`, `Ctrl-C` ends the command with exit status `130`:
+
+[source,shell]
+----
+ssh -p 2222 alice@bot.example.com "What is the status of order 1234?"
+----
+
+==== Writing an SSH chat route
+
+An SSH chat route is an ordinary `@ChatRoute`.  The SSH session is available as an
+`io.quarkiverse.langchain4j.chatscopes.ssh.SshSession` through a parameter named `ssh`, or from an injected
+`ChatRouteContext` with `ctx.request().data(SshSession.KEY, SshSession.class)`.  It holds the user name, the
+address of the client and the terminal type.
+
+[source,java]
+----
+import io.quarkiverse.langchain4j.chatscopes.ChatRoute;
+import io.quarkiverse.langchain4j.chatscopes.DefaultChatRoute;
+import io.quarkiverse.langchain4j.chatscopes.ssh.SshSession;
+
+@ApplicationScoped
+public class OpsBot {
+
+    @Inject
+    OpsAgent agent; // a @RegisterAiService with @ChatScoped memory
+
+    @ChatRoute("ops")
+    @DefaultChatRoute
+    public String chat(@UserMessage String userMessage, SshSession ssh) {
+        return agent.chat(ssh.username() + " asks: " + userMessage);
+    }
+}
+----
+
+==== What gets written to the terminal
+
+Events are written as the route sends them:
+
+* `Message` and `Console` events, including a `String` returned by the route, are written on a line of their own.
+* `Stream` events, as from a route returning `Multi<String>`, are written as they arrive, on the same line.
+* `Thinking` events are written dimmed, and `Error` events in red, when the client allocated a terminal.
+* Other event types are written as `[<event type>] <data>`, using the `toString()` of the data.
+
+A route can change the prompt of the shell, the one of `META-INF/ssh-prompt.txt` or `>`, with a
+`PromptChange` event.  The new prompt is shown from the next line on, for the rest of the session or until the next
+change.  A space is added after it, and an empty prompt brings back the default one.  This is handy to show which
+conversation the user is in when a route pushes a nested chat scope:
+
+[source,java]
+----
+import io.quarkiverse.langchain4j.chatscopes.ssh.PromptChange;
+
+@Tool("Book a flight")
+public void bookFlight() {
+    ChatScope.push("flight");
+    ctx.response().event(new PromptChange("flight>"));
+    ChatRoutes.execute();
+}
+----
+
+The event can also be sent as a plain string, `ctx.response().event(PromptChange.TYPE, "flight>")`.  One shot
+commands have no prompt and ignore it.
+
+[[_ssh_authentication]]
+==== Authentication
+
+Users log in with a public key, a password, or both:
+
+* *Public keys*: `quarkus.chatroutes.ssh.authorized-keys` points to an OpenSSH `authorized_keys` file.  RSA, ECDSA
+and Ed25519 keys are supported.  The file is read again when it changes.  A client whose key is in the file is let
+in whatever user name it gives, so the user name of a public key login is not verified.
+* *Passwords*: user names and passwords are checked by the
+link:https://quarkus.io/guides/security-overview[Quarkus Security] identity providers of the application, for
+instance the one of `quarkus-elytron-security-properties-file`, `quarkus-security-jpa` or LDAP.  Password
+authentication is offered as soon as the application has an identity provider for user names and passwords.  Set
+`quarkus.chatroutes.ssh.password-authentication=false` to turn it off.
+
+Chat routes run with the identity the user logged in with.  You can inject `SecurityIdentity`, and security
+annotations like `@RolesAllowed` on `@ChatRoute` methods apply.  The identity of a password login is the one built by
+the identity provider, with its roles.  The identity of a public key login only carries the user name, with no role.
+
+[source,properties]
+----
+# passwords for development, use a real identity store in production
+quarkus.security.users.embedded.enabled=true
+quarkus.security.users.embedded.plain-text=true
+quarkus.security.users.embedded.users.alice=alice-password
+quarkus.security.users.embedded.roles.alice=admin
+----
+
+When `quarkus.chatroutes.ssh.host-key` is not set, a new host key is generated at each start, and SSH clients warn
+that the host identification changed.  Set it in production: the key is generated and saved in that file the first
+time, then reused.
+
+WARNING: Anyone who can reach the port can try to log in.  Restrict it with `quarkus.chatroutes.ssh.host` and your
+firewall, and give SSH routes no tools or data the users who can log in should not reach.
+
+==== Testing
+
+Use port `0` for a random port, and connect with the Apache MINA SSHD client, which comes with the extension.
+`io.quarkiverse.langchain4j.chatscopes.ssh.internal.SshChatRouteServer` tells the port the server listens on:
+
+[source,java]
+----
+@Inject
+io.quarkiverse.langchain4j.chatscopes.ssh.internal.SshChatRouteServer server;
+
+@Test
+public void answers() throws Exception {
+    SshClient client = SshClient.setUpDefaultClient();
+    client.start();
+    try (ClientSession session = client.connect("alice", "127.0.0.1", server.port())
+            .verify(Duration.ofSeconds(10)).getSession()) {
+        session.addPasswordIdentity("alice-password");
+        session.auth().verify(Duration.ofSeconds(10));
+        assertEquals("Hello alice\r\n", session.executeRemoteCommand("Hi"));
+    } finally {
+        client.stop();
+    }
+}
+----
+
+==== Configuration reference
+
+include::includes/quarkus-langchain4j-chat-routes-ssh.adoc[leveloffset=+1,opts=optional]
+
 == Example Patterns for using Chat Scopes
 
 === Main Menu pattern

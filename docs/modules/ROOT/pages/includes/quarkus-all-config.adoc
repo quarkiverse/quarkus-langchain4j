@@ -11927,6 +11927,229 @@ endif::add-copy-button-to-env-var[]
 |`+++7D+++`
 
 
+h|[.extension-name]##Quarkus LangChain4j - Chat Routes - SSH Connector##
+h|Type
+h|Default
+
+a| [[quarkus-langchain4j-chat-routes-ssh_quarkus-chatroutes-ssh-enabled]] [.property-path]##link:#quarkus-langchain4j-chat-routes-ssh_quarkus-chatroutes-ssh-enabled[`+++quarkus.chatroutes.ssh.enabled+++`]##
+ifdef::add-copy-button-to-config-props[]
+config_property_copy_button:+++quarkus.chatroutes.ssh.enabled+++[]
+endif::add-copy-button-to-config-props[]
+
+
+[.description]
+--
+Whether the SSH server is started.
+
+
+ifdef::add-copy-button-to-env-var[]
+Environment variable: env_var_with_copy_button:+++QUARKUS_CHATROUTES_SSH_ENABLED+++[]
+endif::add-copy-button-to-env-var[]
+ifndef::add-copy-button-to-env-var[]
+Environment variable: `+++QUARKUS_CHATROUTES_SSH_ENABLED+++`
+endif::add-copy-button-to-env-var[]
+--
+|boolean
+|`+++true+++`
+
+a| [[quarkus-langchain4j-chat-routes-ssh_quarkus-chatroutes-ssh-host]] [.property-path]##link:#quarkus-langchain4j-chat-routes-ssh_quarkus-chatroutes-ssh-host[`+++quarkus.chatroutes.ssh.host+++`]##
+ifdef::add-copy-button-to-config-props[]
+config_property_copy_button:+++quarkus.chatroutes.ssh.host+++[]
+endif::add-copy-button-to-config-props[]
+
+
+[.description]
+--
+The interface the SSH server listens on.
+
+
+ifdef::add-copy-button-to-env-var[]
+Environment variable: env_var_with_copy_button:+++QUARKUS_CHATROUTES_SSH_HOST+++[]
+endif::add-copy-button-to-env-var[]
+ifndef::add-copy-button-to-env-var[]
+Environment variable: `+++QUARKUS_CHATROUTES_SSH_HOST+++`
+endif::add-copy-button-to-env-var[]
+--
+|string
+|`+++0.0.0.0+++`
+
+a| [[quarkus-langchain4j-chat-routes-ssh_quarkus-chatroutes-ssh-port]] [.property-path]##link:#quarkus-langchain4j-chat-routes-ssh_quarkus-chatroutes-ssh-port[`+++quarkus.chatroutes.ssh.port+++`]##
+ifdef::add-copy-button-to-config-props[]
+config_property_copy_button:+++quarkus.chatroutes.ssh.port+++[]
+endif::add-copy-button-to-config-props[]
+
+
+[.description]
+--
+The port the SSH server listens on. Use `0` for a random port.
+
+
+ifdef::add-copy-button-to-env-var[]
+Environment variable: env_var_with_copy_button:+++QUARKUS_CHATROUTES_SSH_PORT+++[]
+endif::add-copy-button-to-env-var[]
+ifndef::add-copy-button-to-env-var[]
+Environment variable: `+++QUARKUS_CHATROUTES_SSH_PORT+++`
+endif::add-copy-button-to-env-var[]
+--
+|int
+|`+++2222+++`
+
+a| [[quarkus-langchain4j-chat-routes-ssh_quarkus-chatroutes-ssh-host-key]] [.property-path]##link:#quarkus-langchain4j-chat-routes-ssh_quarkus-chatroutes-ssh-host-key[`+++quarkus.chatroutes.ssh.host-key+++`]##
+ifdef::add-copy-button-to-config-props[]
+config_property_copy_button:+++quarkus.chatroutes.ssh.host-key+++[]
+endif::add-copy-button-to-config-props[]
+
+
+[.description]
+--
+The file holding the host key of the server. The key is generated and written to this file when it does not exist yet.
+
+When it is not set, a new host key is generated at each start, and SSH clients warn that the host identification has changed.
+
+
+ifdef::add-copy-button-to-env-var[]
+Environment variable: env_var_with_copy_button:+++QUARKUS_CHATROUTES_SSH_HOST_KEY+++[]
+endif::add-copy-button-to-env-var[]
+ifndef::add-copy-button-to-env-var[]
+Environment variable: `+++QUARKUS_CHATROUTES_SSH_HOST_KEY+++`
+endif::add-copy-button-to-env-var[]
+--
+|path
+|`+++a key generated at startup+++`
+
+a| [[quarkus-langchain4j-chat-routes-ssh_quarkus-chatroutes-ssh-authorized-keys]] [.property-path]##link:#quarkus-langchain4j-chat-routes-ssh_quarkus-chatroutes-ssh-authorized-keys[`+++quarkus.chatroutes.ssh.authorized-keys+++`]##
+ifdef::add-copy-button-to-config-props[]
+config_property_copy_button:+++quarkus.chatroutes.ssh.authorized-keys+++[]
+endif::add-copy-button-to-config-props[]
+
+
+[.description]
+--
+An OpenSSH `authorized_keys` file. A client whose public key is in this file is let in, whatever user name it gives. The file is read again when it changes.
+
+
+ifdef::add-copy-button-to-env-var[]
+Environment variable: env_var_with_copy_button:+++QUARKUS_CHATROUTES_SSH_AUTHORIZED_KEYS+++[]
+endif::add-copy-button-to-env-var[]
+ifndef::add-copy-button-to-env-var[]
+Environment variable: `+++QUARKUS_CHATROUTES_SSH_AUTHORIZED_KEYS+++`
+endif::add-copy-button-to-env-var[]
+--
+|path
+|
+
+a| [[quarkus-langchain4j-chat-routes-ssh_quarkus-chatroutes-ssh-password-authentication]] [.property-path]##link:#quarkus-langchain4j-chat-routes-ssh_quarkus-chatroutes-ssh-password-authentication[`+++quarkus.chatroutes.ssh.password-authentication+++`]##
+ifdef::add-copy-button-to-config-props[]
+config_property_copy_button:+++quarkus.chatroutes.ssh.password-authentication+++[]
+endif::add-copy-button-to-config-props[]
+
+
+[.description]
+--
+Whether users can log in with a user name and a password. The credentials are checked by the Quarkus Security identity providers of the application, such as the one of `quarkus-elytron-security-properties-file` or `quarkus-security-jpa`, and the resulting identity is the one chat routes run with.
+
+Password authentication is only offered when the application has an identity provider for user names and passwords.
+
+
+ifdef::add-copy-button-to-env-var[]
+Environment variable: env_var_with_copy_button:+++QUARKUS_CHATROUTES_SSH_PASSWORD_AUTHENTICATION+++[]
+endif::add-copy-button-to-env-var[]
+ifndef::add-copy-button-to-env-var[]
+Environment variable: `+++QUARKUS_CHATROUTES_SSH_PASSWORD_AUTHENTICATION+++`
+endif::add-copy-button-to-env-var[]
+--
+|boolean
+|`+++true+++`
+
+a| [[quarkus-langchain4j-chat-routes-ssh_quarkus-chatroutes-ssh-route]] [.property-path]##link:#quarkus-langchain4j-chat-routes-ssh_quarkus-chatroutes-ssh-route[`+++quarkus.chatroutes.ssh.route+++`]##
+ifdef::add-copy-button-to-config-props[]
+config_property_copy_button:+++quarkus.chatroutes.ssh.route+++[]
+endif::add-copy-button-to-config-props[]
+
+
+[.description]
+--
+The chat route a new SSH session starts on.
+
+
+ifdef::add-copy-button-to-env-var[]
+Environment variable: env_var_with_copy_button:+++QUARKUS_CHATROUTES_SSH_ROUTE+++[]
+endif::add-copy-button-to-env-var[]
+ifndef::add-copy-button-to-env-var[]
+Environment variable: `+++QUARKUS_CHATROUTES_SSH_ROUTE+++`
+endif::add-copy-button-to-env-var[]
+--
+|string
+|`+++the default chat route of the application+++`
+
+a| [[quarkus-langchain4j-chat-routes-ssh_quarkus-chatroutes-ssh-prompt-resource]] [.property-path]##link:#quarkus-langchain4j-chat-routes-ssh_quarkus-chatroutes-ssh-prompt-resource[`+++quarkus.chatroutes.ssh.prompt-resource+++`]##
+ifdef::add-copy-button-to-config-props[]
+config_property_copy_button:+++quarkus.chatroutes.ssh.prompt-resource+++[]
+endif::add-copy-button-to-config-props[]
+
+
+[.description]
+--
+The resource of the application holding the prompt written before each line the user types, for instance `src/main/resources/META-INF/ssh-prompt.txt`. A space is added after the prompt.
+
+When the default resource does not exist, the prompt is `>`. A chat route can change the prompt of a session with a `PromptChange` event.
+
+
+ifdef::add-copy-button-to-env-var[]
+Environment variable: env_var_with_copy_button:+++QUARKUS_CHATROUTES_SSH_PROMPT_RESOURCE+++[]
+endif::add-copy-button-to-env-var[]
+ifndef::add-copy-button-to-env-var[]
+Environment variable: `+++QUARKUS_CHATROUTES_SSH_PROMPT_RESOURCE+++`
+endif::add-copy-button-to-env-var[]
+--
+|string
+|`+++META-INF/ssh-prompt.txt+++`
+
+a| [[quarkus-langchain4j-chat-routes-ssh_quarkus-chatroutes-ssh-greeting-resource]] [.property-path]##link:#quarkus-langchain4j-chat-routes-ssh_quarkus-chatroutes-ssh-greeting-resource[`+++quarkus.chatroutes.ssh.greeting-resource+++`]##
+ifdef::add-copy-button-to-config-props[]
+config_property_copy_button:+++quarkus.chatroutes.ssh.greeting-resource+++[]
+endif::add-copy-button-to-config-props[]
+
+
+[.description]
+--
+The resource of the application holding the message written to the terminal when a shell session starts, for instance `src/main/resources/META-INF/ssh-greeting.txt`.
+
+When the default resource does not exist, no greeting is written.
+
+
+ifdef::add-copy-button-to-env-var[]
+Environment variable: env_var_with_copy_button:+++QUARKUS_CHATROUTES_SSH_GREETING_RESOURCE+++[]
+endif::add-copy-button-to-env-var[]
+ifndef::add-copy-button-to-env-var[]
+Environment variable: `+++QUARKUS_CHATROUTES_SSH_GREETING_RESOURCE+++`
+endif::add-copy-button-to-env-var[]
+--
+|string
+|`+++META-INF/ssh-greeting.txt+++`
+
+a| [[quarkus-langchain4j-chat-routes-ssh_quarkus-chatroutes-ssh-idle-timeout]] [.property-path]##link:#quarkus-langchain4j-chat-routes-ssh_quarkus-chatroutes-ssh-idle-timeout[`+++quarkus.chatroutes.ssh.idle-timeout+++`]##
+ifdef::add-copy-button-to-config-props[]
+config_property_copy_button:+++quarkus.chatroutes.ssh.idle-timeout+++[]
+endif::add-copy-button-to-config-props[]
+
+
+[.description]
+--
+How long a session can stay without any traffic before the server closes it.
+
+
+ifdef::add-copy-button-to-env-var[]
+Environment variable: env_var_with_copy_button:+++QUARKUS_CHATROUTES_SSH_IDLE_TIMEOUT+++[]
+endif::add-copy-button-to-env-var[]
+ifndef::add-copy-button-to-env-var[]
+Environment variable: `+++QUARKUS_CHATROUTES_SSH_IDLE_TIMEOUT+++`
+endif::add-copy-button-to-env-var[]
+--
+|link:https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/Duration.html[Duration] link:#duration-note-anchor-all-config[icon:question-circle[title=More information about the Duration format]]
+|`+++10M+++`
+
+
 h|[.extension-name]##Quarkus LangChain4j - Chroma##
 h|Type
 h|Default
