@@ -75,6 +75,45 @@ class ScorerTest {
         assertThat(report.strategies()).containsExactly("lambda", "lambda (advisory)");
     }
 
+    // what Quarkus generates for a CDI bean injected into a test, and for an intercepted bean
+    static class Judge_ClientProxy extends JudgeStrategy {
+    }
+
+    static class Judge_Subclass extends JudgeStrategy {
+    }
+
+    @SuppressWarnings("unchecked")
+    @Test
+    void cdiBeansAreNamedAfterTheirBeanClass() {
+        EvaluationSample<String> sample = new EvaluationSample<>("Sample", new Parameters(), "expected", List.of());
+
+        EvaluationReport<String> report = new Scorer().evaluate(new Samples<>(sample), params -> "expected",
+                new Judge_ClientProxy(), EvaluationStrategy.toAdvisory(new Judge_Subclass()));
+
+        assertThat(report.strategies()).containsExactly("Judge", "Judge (advisory)");
+    }
+
+    static class NamedStrategy extends JudgeStrategy {
+        @Override
+        public String name() {
+            return "exact-match";
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    @Test
+    void strategiesCanNameThemselves() {
+        EvaluationSample<String> sample = new EvaluationSample<>("Sample", new Parameters(), "expected", List.of());
+        EvaluationStrategy<String> named = new NamedStrategy();
+
+        EvaluationReport<String> report = new Scorer().evaluate(new Samples<>(sample), params -> "expected",
+                named, EvaluationStrategy.toAdvisory(named));
+
+        assertThat(report.strategies()).containsExactly("exact-match", "exact-match (advisory)");
+        assertThat(report.evaluations()).extracting(Scorer.EvaluationResult::strategy)
+                .containsExactly("exact-match", "exact-match (advisory)");
+    }
+
     @SuppressWarnings("unchecked")
     @Test
     void anonymousStrategiesHaveStableNames() {

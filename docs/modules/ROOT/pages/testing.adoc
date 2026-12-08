@@ -734,6 +734,11 @@ make it the new baseline.` and `review` shows the status `incompatible`. The rea
 read, for instance after a merge conflict, is treated the same way, with the reason
 `the baseline file cannot be read: <message>`, so accepting the run replaces it.
 
+A strategy's name comes from `EvaluationStrategy.name()`. By default it is the simple class name, without the
+`_ClientProxy` or `_Subclass` suffix Quarkus adds to CDI beans, so an injected strategy has the same name as one
+created with `new`. Lambdas are named `lambda`, and advisory strategies get ` (advisory)` appended. Override `name()`
+to keep baselines comparable when you rename the strategy class.
+
 When evaluations end in an error rather than a verdict, for instance because the model provider refused the call,
 the failure message says how many, with the distinct errors, and a passing assertion logs the same as a warning.
 

@@ -62,6 +62,37 @@ public interface EvaluationStrategy<T> {
     }
 
     /**
+     * The name of this strategy, as recorded in reports and baselines.
+     * <p>
+     * A baseline only compares runs evaluated by the same strategies, so the name must not change between runs. The
+     * default is the simple class name, without the {@code _ClientProxy} or {@code _Subclass} suffix Quarkus adds to
+     * CDI beans, {@code lambda} for a lambda, and the binary name without the package for an anonymous class, for
+     * example {@code MyTest$1}. Override it to give the strategy a name that survives renaming its class.
+     * </p>
+     *
+     * @return the name of this strategy, never {@code null}
+     */
+    default String name() {
+        Class<?> type = getClass();
+        if (type.isHidden()) {
+            // Lambdas are hidden classes whose names change on every run.
+            return "lambda";
+        }
+        String simpleName = type.getSimpleName();
+        if (simpleName.isEmpty()) {
+            // Anonymous class: use the binary name without the package, e.g. `ScorerTest$1`.
+            String packageName = type.getPackageName();
+            return packageName.isEmpty() ? type.getName() : type.getName().substring(packageName.length() + 1);
+        }
+        for (String suffix : new String[] { "_ClientProxy", "_Subclass" }) {
+            if (simpleName.endsWith(suffix)) {
+                return simpleName.substring(0, simpleName.length() - suffix.length());
+            }
+        }
+        return simpleName;
+    }
+
+    /**
      * Wrap a strategy so that its results are reported but do not affect the score, see {@link #isAdvisory()}.
      *
      * @param strategy the strategy to wrap, must not be {@code null}

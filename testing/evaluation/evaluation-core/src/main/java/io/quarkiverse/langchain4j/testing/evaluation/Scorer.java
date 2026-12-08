@@ -70,19 +70,19 @@ public class Scorer implements Closeable {
                                         LOG.infof(
                                                 "Evaluation of sample `%s` with strategy `%s`: %s (score: %.2f)",
                                                 sample.name(),
-                                                nameOf(strategy),
+                                                strategy.name(),
                                                 evaluation.passed() ? "OK" : "KO",
                                                 evaluation.score());
                                     } catch (Throwable e) {
                                         // The strategy itself failed, not the function under test: record it against
                                         // that strategy so an advisory strategy failing cannot block.
                                         LOG.errorf(e, "Strategy `%s` failed to evaluate sample `%s`",
-                                                nameOf(strategy), sample.name());
+                                                strategy.name(), sample.name());
                                         evaluation = EvaluationResult.fromEvaluationThrowable(
                                                 sample, response, e, strategy.isAdvisory());
                                     }
                                     evaluations.add(new OrderedEvaluationResult(currentIndex, currentTrial,
-                                            evaluation.from(currentTrial + 1, nameOf(strategy))));
+                                            evaluation.from(currentTrial + 1, strategy.name())));
                                 }
                             } catch (Throwable e) {
                                 LOG.errorf(e, "Failed to evaluate sample `%s`", sample.name());
@@ -108,7 +108,7 @@ public class Scorer implements Closeable {
                 .map(OrderedEvaluationResult::evaluation)
                 .toList();
         return new EvaluationReport<>(orderedEvalutions, trials,
-                Arrays.stream(strategies).map(Scorer::nameOf).toList());
+                Arrays.stream(strategies).map(EvaluationStrategy::name).toList());
     }
 
     public void close() {
@@ -226,24 +226,6 @@ public class Scorer implements Closeable {
         } catch (Exception e) {
             throw new AssertionError("Failed to execute sample " + sample, e);
         }
-    }
-
-    private static String nameOf(EvaluationStrategy<?> strategy) {
-        if (strategy instanceof AdvisoryStrategy<?> advisory) {
-            return nameOf(advisory.delegate()) + " (advisory)";
-        }
-        Class<?> type = strategy.getClass();
-        if (type.isHidden()) {
-            // Lambdas are hidden classes whose names change on every run.
-            return "lambda";
-        }
-        String simpleName = type.getSimpleName();
-        if (simpleName.isEmpty()) {
-            // Anonymous class: use the binary name without the package, e.g. `ScorerTest$1`.
-            String packageName = type.getPackageName();
-            return packageName.isEmpty() ? type.getName() : type.getName().substring(packageName.length() + 1);
-        }
-        return simpleName;
     }
 
     private record OrderedEvaluationResult<T>(int index, int trial, EvaluationResult<T> evaluation) {

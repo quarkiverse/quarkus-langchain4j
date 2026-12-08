@@ -29,6 +29,11 @@ final class AdvisoryStrategy<T> implements EvaluationStrategy<T> {
     }
 
     @Override
+    public String name() {
+        return delegate.name() + " (advisory)";
+    }
+
+    @Override
     public String toString() {
         return "advisory(" + delegate + ")";
     }
