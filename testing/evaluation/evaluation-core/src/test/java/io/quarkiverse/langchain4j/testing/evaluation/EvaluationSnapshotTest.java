@@ -23,11 +23,15 @@ class EvaluationSnapshotTest {
         EvaluationSnapshot snapshot = EvaluationSnapshot.of(report);
 
         assertThat(snapshot.trials()).isEqualTo(2);
-        assertThat(snapshot.records()).containsExactly(
-                new EvaluationSnapshot.Record("A", List.of("t1"), true, false),
-                new EvaluationSnapshot.Record("A", List.of("t1"), false, false),
-                new EvaluationSnapshot.Record("B", List.of(), true, false),
-                new EvaluationSnapshot.Record("B", List.of(), false, true));
+        assertThat(snapshot.records()).usingRecursiveFieldByFieldElementComparatorIgnoringFields("fingerprint")
+                .containsExactly(
+                        new EvaluationSnapshot.Record("A", List.of("t1"), true, false),
+                        new EvaluationSnapshot.Record("A", List.of("t1"), false, false),
+                        new EvaluationSnapshot.Record("B", List.of(), true, false),
+                        new EvaluationSnapshot.Record("B", List.of(), false, true));
+        assertThat(snapshot.sampleFingerprints()).containsOnlyKeys("A", "B");
+        assertThat(snapshot.records().get(0).fingerprint())
+                .isEqualTo(report.evaluations().get(0).sample().fingerprint());
     }
 
     @Test

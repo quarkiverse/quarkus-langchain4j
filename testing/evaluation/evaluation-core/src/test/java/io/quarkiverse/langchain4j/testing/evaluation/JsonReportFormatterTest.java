@@ -301,4 +301,16 @@ class JsonReportFormatterTest {
         assertThat(output).contains("\"tagScores\": {\"core\": 100.00}");
         assertThat(output).doesNotContain("\"tone\": 0.00");
     }
+
+    @Test
+    void shouldReportTheFingerprintOfEachSample() {
+        EvaluationSample<String> sample = new EvaluationSample<>("Sample", Parameters.of("question"), "answer",
+                List.of());
+        EvaluationReport<String> report = new EvaluationReport<>(List.of(
+                Scorer.EvaluationResult.fromCompletedEvaluation(sample, "answer", EvaluationResult.fromBoolean(true))));
+
+        String output = new JsonReportFormatter().format(report, Map.of("pretty", false));
+
+        assertThat(output).contains("\"fingerprint\": \"" + sample.fingerprint().orElseThrow() + "\"");
+    }
 }

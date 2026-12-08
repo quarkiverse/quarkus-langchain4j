@@ -162,6 +162,21 @@ class EvalCommandTest {
     }
 
     @Test
+    void reviewInteractiveShowsSamplesWhoseDataChanged() {
+        Comparison comparison = new Comparison(ResultStatus.CHANGED, 5.0, OptionalDouble.of(0), OptionalDouble.of(0),
+                OptionalDouble.of(0), OptionalDouble.of(0), List.of(new SampleChange("A", 100, 100)), List.of(),
+                List.of(), Optional.empty(), OptionalDouble.empty(), List.of(new SampleChange("B", 100, 0)));
+        PendingFile.write(root.resolve("target/evaluation-baselines/t.A/one.json"), "t.A/one", "run",
+                "src/test/resources/evaluation-baselines/t.A/one.json", REPORT, comparison);
+        FakeTerminal terminal = new FakeTerminal(true, "s");
+
+        EvalCommand.run(root, terminal, "review");
+
+        assertThat(terminal.output()).contains("1 compared, 0 new, 0 removed, 1 with changed data")
+                .containsPattern("\\n  B +100\\.00% +0\\.00%.* changed data\\n");
+    }
+
+    @Test
     void reviewInteractiveShowsAdvisoryDifference() {
         Comparison comparison = new Comparison(ResultStatus.CHANGED, 5.0, OptionalDouble.of(0), OptionalDouble.of(0),
                 OptionalDouble.of(0), OptionalDouble.of(0), List.of(new SampleChange("A", 100, 100)), List.of(),

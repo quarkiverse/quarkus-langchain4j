@@ -8,6 +8,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Optional;
+import java.util.OptionalDouble;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -110,6 +112,20 @@ class ReviewTest {
         assertThat(removed.get("baseline").asDouble()).isEqualTo(100);
         assertThat(removed.has("received")).isFalse();
         assertThat(Files.exists(root.resolve("target"))).isTrue();
+    }
+
+    @Test
+    void rowsListSamplesWhoseDataChangedAfterTheComparedOnes() {
+        Comparison comparison = new Comparison(ResultStatus.CHANGED, 5.0, OptionalDouble.of(0), OptionalDouble.of(0),
+                OptionalDouble.of(0), OptionalDouble.of(0), List.of(new SampleChange("A", 100, 100)), List.of("C"),
+                List.of(), Optional.empty(), OptionalDouble.empty(), List.of(new SampleChange("B", 100, 0)));
+        pending(root, "target", "t.A/one", REPORT, comparison);
+
+        List<Review.Row> rows = Review.rows(PendingResults.scan(root).get(0));
+
+        assertThat(rows).extracting(r -> r.scores().name() + " " + r.kind())
+                .containsExactly("A COMPARED", "B REDEFINED", "C NEW");
+        assertThat(rows.get(1).scores()).isEqualTo(new SampleChange("B", 100, 0));
     }
 
     @Test

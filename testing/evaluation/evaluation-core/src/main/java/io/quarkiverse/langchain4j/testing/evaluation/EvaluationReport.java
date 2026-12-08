@@ -225,6 +225,11 @@ public class EvaluationReport<T> {
      * baseline with blocking evaluations too, the runs are not comparable: the result then carries an
      * {@link BaselineComparison#incompatibility()} and no differences.
      * </p>
+     * <p>
+     * A sample whose fingerprint differs from the one in the baseline, see {@link EvaluationSample#fingerprint()}, is
+     * listed in {@link BaselineComparison#redefined()} and not compared. A sample without a fingerprint on either side
+     * is compared by name.
+     * </p>
      *
      * @param baseline the snapshot of the previous run, must not be {@code null}
      * @return the comparison
@@ -251,16 +256,25 @@ public class EvaluationReport<T> {
         List<String> baselineNames = baseline.sampleNames();
         List<String> currentNames = current.sampleNames();
 
+        // a sample whose parameters or expected output changed asks another question: its scores do not pair
+        Map<String, String> baselineFingerprints = baseline.sampleFingerprints();
+        Map<String, String> currentFingerprints = current.sampleFingerprints();
+        List<String> redefined = currentNames.stream()
+                .filter(name -> baselineFingerprints.containsKey(name) && currentFingerprints.containsKey(name)
+                        && !baselineFingerprints.get(name).equals(currentFingerprints.get(name)))
+                .toList();
+
         List<BaselineComparison.SampleDifference> differences = new ArrayList<>();
         currentScores.forEach((name, score) -> {
-            if (baselineScores.containsKey(name)) {
+            if (baselineScores.containsKey(name) && !redefined.contains(name)) {
                 differences.add(new BaselineComparison.SampleDifference(name, baselineScores.get(name), score));
             }
         });
         if (differences.isEmpty() && !currentScores.isEmpty()) {
             // a run with blocking evaluations that pairs with nothing would pass without checking anything
             return incompatible("no sample of this run can be paired with the baseline, for instance because the "
-                    + "samples were renamed or their source was recreated");
+                    + "samples were renamed, their parameters or expected output changed, or their source was "
+                    + "recreated");
         }
         // added and removed cover samples with advisory evaluations only too
         List<String> added = currentNames.stream().filter(name -> !baselineNames.contains(name)).toList();
@@ -268,10 +282,10 @@ public class EvaluationReport<T> {
 
         Map<String, Double> baselineAdvisory = baseline.advisorySampleScores();
         double advisoryDifference = current.advisorySampleScores().entrySet().stream()
-                .filter(e -> baselineAdvisory.containsKey(e.getKey()))
+                .filter(e -> baselineAdvisory.containsKey(e.getKey()) && !redefined.contains(e.getKey()))
                 .mapToDouble(e -> e.getValue() - baselineAdvisory.get(e.getKey()))
                 .average().orElse(0.0);
-        return new BaselineComparison(differences, added, removed, advisoryDifference, Optional.empty());
+        return new BaselineComparison(differences, added, removed, advisoryDifference, Optional.empty(), redefined);
     }
 
     private static BaselineComparison incompatible(String reason) {

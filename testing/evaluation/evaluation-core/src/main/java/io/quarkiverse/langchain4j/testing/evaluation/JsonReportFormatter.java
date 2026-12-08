@@ -2,6 +2,7 @@ package io.quarkiverse.langchain4j.testing.evaluation;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * Report formatter that generates JSON reports.
@@ -117,6 +118,11 @@ public class JsonReportFormatter implements ReportFormatter {
             appendString(json, "expectedOutput", String.valueOf(eval.sample().expectedOutput()),
                     indent + indent + indent, newline);
             json.append(",").append(newline);
+            Optional<String> fingerprint = eval.sample().fingerprint();
+            if (fingerprint.isPresent()) {
+                appendString(json, "fingerprint", fingerprint.get(), indent + indent + indent, newline);
+                json.append(",").append(newline);
+            }
             if (eval.result() == null) {
                 json.append(indent).append(indent).append(indent).append("\"actualOutput\": null");
             } else {

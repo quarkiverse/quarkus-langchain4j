@@ -744,10 +744,37 @@ class EvaluationAssertionsTest {
         assertThatThrownBy(() -> assertThat(renamed).isNotWorseThanBaseline(store, Optional.empty(), 5.0))
                 .isInstanceOf(AssertionError.class)
                 .hasMessageStartingWith("Cannot compare " + id + " with its baseline: no sample of this run can be "
-                        + "paired with the baseline, for instance because the samples were renamed or their source was "
-                        + "recreated. Accept this run to make it the new baseline.");
+                        + "paired with the baseline, for instance because the samples were renamed, their parameters or "
+                        + "expected output changed, or their source was recreated. Accept this run to make it the new "
+                        + "baseline.");
 
         assertStatus(store, id, "incompatible");
+    }
+
+    @Test
+    void isNotWorseThanBaseline_doesNotCompareASampleWhoseExpectedOutputChanged(@TempDir Path tempDir)
+            throws IOException {
+        FileBaselineStore store = FileBaselineStore.conventional(tempDir);
+        String id = idOf("isNotWorseThanBaseline_doesNotCompareASampleWhoseExpectedOutputChanged");
+        store.save(id, reportOf(true, true));
+        EvaluationSample<String> editedA = new EvaluationSample<>("A", new Parameters(), "edited", List.of());
+        EvaluationReport<String> edited = new EvaluationReport<>(List.of(
+                Scorer.EvaluationResult.fromCompletedEvaluation(editedA, "x", EvaluationResult.fromBoolean(false)),
+                Scorer.EvaluationResult.fromCompletedEvaluation(sample("B"), "x", EvaluationResult.fromBoolean(true))));
+
+        List<String> logged = warningsOf(
+                () -> assertThat(edited).isNotWorseThanBaseline(store, Optional.empty(), 5.0), java.util.logging.Level.INFO);
+
+        org.assertj.core.api.Assertions.assertThat(logged).contains("1 samples whose parameters or expected output "
+                + "changed since the baseline were not compared, pending review: A");
+        assertStatus(store, id, "changed");
+        JsonNode redefined = pendingComparison(store, id).path("redefined");
+        org.assertj.core.api.Assertions.assertThat(redefined).hasSize(1);
+        org.assertj.core.api.Assertions.assertThat(redefined.get(0).path("name").asString()).isEqualTo("A");
+        org.assertj.core.api.Assertions.assertThat(redefined.get(0).path("baseline").asDouble()).isEqualTo(100.0);
+        org.assertj.core.api.Assertions.assertThat(redefined.get(0).path("received").asDouble()).isEqualTo(0.0);
+        org.assertj.core.api.Assertions.assertThat(pendingComparison(store, id).path("samples"))
+                .extracting(n -> n.path("name").asString()).containsExactly("B");
     }
 
     @Test
@@ -781,12 +808,16 @@ class EvaluationAssertionsTest {
     }
 
     private static List<String> warningsOf(Runnable assertion) {
+        return warningsOf(assertion, java.util.logging.Level.WARNING);
+    }
+
+    private static List<String> warningsOf(Runnable assertion, java.util.logging.Level level) {
         List<String> warnings = new java.util.concurrent.CopyOnWriteArrayList<>();
         java.util.logging.Logger logger = java.util.logging.Logger.getLogger(EvaluationReportAssert.class.getName());
         java.util.logging.Handler handler = new java.util.logging.Handler() {
             @Override
             public void publish(java.util.logging.LogRecord record) {
-                if (record.getLevel().intValue() >= java.util.logging.Level.WARNING.intValue()) {
+                if (record.getLevel().intValue() >= level.intValue()) {
                     warnings.add(new java.util.logging.SimpleFormatter().formatMessage(record));
                 }
             }

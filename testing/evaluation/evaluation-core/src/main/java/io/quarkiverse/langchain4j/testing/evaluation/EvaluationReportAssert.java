@@ -428,6 +428,10 @@ public class EvaluationReportAssert extends AbstractAssert<EvaluationReportAsser
             LOG.infof("%d samples removed, pending review: %s", compared.removed().size(),
                     String.join(", ", compared.removed()));
         }
+        if (!compared.redefined().isEmpty()) {
+            LOG.infof("%d samples whose parameters or expected output changed since the baseline were not compared, "
+                    + "pending review: %s", compared.redefined().size(), String.join(", ", compared.redefined()));
+        }
         checkRegression(compared, tolerance, "\n\n" + hint);
         return this;
     }
@@ -449,15 +453,16 @@ public class EvaluationReportAssert extends AbstractAssert<EvaluationReportAsser
         EvaluationSnapshot before = baseline.get();
         EvaluationSnapshot now = EvaluationSnapshot.of(actual);
         List<SampleChange> samples = now.sampleNames().stream()
-                .filter(name -> before.sampleNames().contains(name))
-                .map(name -> new SampleChange(name, score(before.sampleScores(), name), score(now.sampleScores(), name),
-                        score(before.advisorySampleScores(), name), score(now.advisorySampleScores(), name)))
+                .filter(name -> before.sampleNames().contains(name) && !comparison.redefined().contains(name))
+                .map(name -> sampleChange(before, now, name))
+                .toList();
+        List<SampleChange> redefined = comparison.redefined().stream().map(name -> sampleChange(before, now, name))
                 .toList();
         ResultStatus status;
         if (comparison.meanDifference() < -tolerance) {
             status = ResultStatus.FAILED;
         } else if (samples.stream().anyMatch(SampleChange::changed) || !comparison.added().isEmpty()
-                || !comparison.removed().isEmpty()) {
+                || !comparison.removed().isEmpty() || !redefined.isEmpty()) {
             status = ResultStatus.CHANGED;
         } else {
             status = ResultStatus.UNCHANGED;
@@ -466,7 +471,12 @@ public class EvaluationReportAssert extends AbstractAssert<EvaluationReportAsser
                 OptionalDouble.of(comparison.standardError()),
                 OptionalDouble.of(comparison.confidenceInterval().low()),
                 OptionalDouble.of(comparison.confidenceInterval().high()), samples, comparison.added(),
-                comparison.removed(), Optional.empty(), OptionalDouble.of(comparison.advisoryDifference()));
+                comparison.removed(), Optional.empty(), OptionalDouble.of(comparison.advisoryDifference()), redefined);
+    }
+
+    private static SampleChange sampleChange(EvaluationSnapshot before, EvaluationSnapshot now, String name) {
+        return new SampleChange(name, score(before.sampleScores(), name), score(now.sampleScores(), name),
+                score(before.advisorySampleScores(), name), score(now.advisorySampleScores(), name));
     }
 
     /**
@@ -505,6 +515,10 @@ public class EvaluationReportAssert extends AbstractAssert<EvaluationReportAsser
         if (!comparison.removed().isEmpty()) {
             LOG.infof("%d sample(s) are only in the baseline and were not compared: %s", comparison.removed().size(),
                     String.join(", ", comparison.removed()));
+        }
+        if (!comparison.redefined().isEmpty()) {
+            LOG.infof("%d sample(s) whose parameters or expected output changed since the baseline were not compared: "
+                    + "%s", comparison.redefined().size(), String.join(", ", comparison.redefined()));
         }
 
         checkRegression(comparison, tolerance, trailer);

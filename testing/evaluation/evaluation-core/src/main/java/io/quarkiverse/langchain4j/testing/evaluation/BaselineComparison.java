@@ -18,10 +18,13 @@ import java.util.Optional;
  * @param removed the names of the samples present in the baseline only
  * @param advisoryDifference the mean difference of the advisory sample scores, in points, or 0.0 if there are none
  * @param incompatibility why the runs cannot be compared, for instance because they used a different number of
- *        trials; empty when they can. When present, {@code differences}, {@code added} and {@code removed} are empty.
+ *        trials; empty when they can. When present, {@code differences}, {@code added}, {@code removed} and
+ *        {@code redefined} are empty.
+ * @param redefined the names of the samples present in both runs whose parameters or expected output changed, see
+ *        {@link EvaluationSample#fingerprint()}; they are not compared
  */
 public record BaselineComparison(List<SampleDifference> differences, List<String> added, List<String> removed,
-        double advisoryDifference, Optional<String> incompatibility) {
+        double advisoryDifference, Optional<String> incompatibility, List<String> redefined) {
 
     /**
      * The 97.5th percentile of Student's t-distribution for 1 to 30 degrees of freedom, which bounds a two-sided 95%
@@ -37,6 +40,21 @@ public record BaselineComparison(List<SampleDifference> differences, List<String
         differences = List.copyOf(differences);
         added = List.copyOf(added);
         removed = List.copyOf(removed);
+        redefined = List.copyOf(redefined);
+    }
+
+    /**
+     * A comparison in which every sample present in both runs was compared.
+     *
+     * @param differences one entry per sample present in both runs, in report order
+     * @param added the names of the samples present in the current run only
+     * @param removed the names of the samples present in the baseline only
+     * @param advisoryDifference the mean difference of the advisory sample scores, in points
+     * @param incompatibility why the runs cannot be compared, empty when they can
+     */
+    public BaselineComparison(List<SampleDifference> differences, List<String> added, List<String> removed,
+            double advisoryDifference, Optional<String> incompatibility) {
+        this(differences, added, removed, advisoryDifference, incompatibility, List.of());
     }
 
     /**

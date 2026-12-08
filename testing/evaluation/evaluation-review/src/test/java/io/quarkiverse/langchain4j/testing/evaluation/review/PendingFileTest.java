@@ -24,7 +24,8 @@ class PendingFileTest {
         return new Comparison(ResultStatus.FAILED, 5.0, OptionalDouble.of(-12.5), OptionalDouble.of(2.0),
                 OptionalDouble.of(-16.4), OptionalDouble.of(-8.6),
                 List.of(new SampleChange("A", 100, 50), new SampleChange("B", 80, 80)),
-                List.of("C"), List.of("D"), Optional.empty(), OptionalDouble.of(-1.0));
+                List.of("C"), List.of("D"), Optional.empty(), OptionalDouble.of(-1.0),
+                List.of(new SampleChange("E", 100, 0)));
     }
 
     @Test

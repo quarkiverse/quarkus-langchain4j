@@ -44,6 +44,7 @@ public final class PendingFile {
     public static final String SAMPLES = "samples";
     public static final String ADDED = "added";
     public static final String REMOVED = "removed";
+    public static final String REDEFINED = "redefined";
     public static final String INCOMPATIBILITY = "incompatibility";
     public static final String ADVISORY_DIFFERENCE = "advisoryDifference";
 
@@ -121,12 +122,6 @@ public final class PendingFile {
      * @return the comparison
      */
     public static Comparison readComparison(JsonNode node) {
-        List<SampleChange> samples = new ArrayList<>();
-        for (JsonNode sample : node.path(SAMPLES)) {
-            samples.add(new SampleChange(sample.path(SAMPLE_NAME).asString(), optionalDouble(sample, SAMPLE_BASELINE),
-                    optionalDouble(sample, SAMPLE_RECEIVED), optionalDouble(sample, SAMPLE_ADVISORY_BASELINE),
-                    optionalDouble(sample, SAMPLE_ADVISORY_RECEIVED)));
-        }
         return new Comparison(
                 ResultStatus.valueOf(node.path(STATUS).asString().toUpperCase(Locale.ROOT)),
                 node.path(TOLERANCE).asDouble(),
@@ -134,11 +129,22 @@ public final class PendingFile {
                 optionalDouble(node, STANDARD_ERROR),
                 optionalDouble(node, CONFIDENCE_LOW),
                 optionalDouble(node, CONFIDENCE_HIGH),
-                samples,
+                sampleChanges(node.path(SAMPLES)),
                 strings(node.path(ADDED)),
                 strings(node.path(REMOVED)),
                 node.hasNonNull(INCOMPATIBILITY) ? Optional.of(node.get(INCOMPATIBILITY).asString()) : Optional.empty(),
-                optionalDouble(node, ADVISORY_DIFFERENCE));
+                optionalDouble(node, ADVISORY_DIFFERENCE),
+                sampleChanges(node.path(REDEFINED)));
+    }
+
+    private static List<SampleChange> sampleChanges(JsonNode array) {
+        List<SampleChange> samples = new ArrayList<>();
+        for (JsonNode sample : array) {
+            samples.add(new SampleChange(sample.path(SAMPLE_NAME).asString(), optionalDouble(sample, SAMPLE_BASELINE),
+                    optionalDouble(sample, SAMPLE_RECEIVED), optionalDouble(sample, SAMPLE_ADVISORY_BASELINE),
+                    optionalDouble(sample, SAMPLE_ADVISORY_RECEIVED)));
+        }
+        return samples;
     }
 
     /**
@@ -157,20 +163,24 @@ public final class PendingFile {
         comparison.confidenceHigh().ifPresent(v -> node.put(CONFIDENCE_HIGH, v));
         comparison.advisoryDifference().ifPresent(v -> node.put(ADVISORY_DIFFERENCE, v));
         comparison.incompatibility().ifPresent(v -> node.put(INCOMPATIBILITY, v));
-        ArrayNode samples = node.putArray(SAMPLES);
-        for (SampleChange sample : comparison.samples()) {
-            ObjectNode s = samples.addObject();
+        writeSampleChanges(node.putArray(SAMPLES), comparison.samples());
+        ArrayNode added = node.putArray(ADDED);
+        comparison.added().forEach(added::add);
+        ArrayNode removed = node.putArray(REMOVED);
+        comparison.removed().forEach(removed::add);
+        writeSampleChanges(node.putArray(REDEFINED), comparison.redefined());
+        return node;
+    }
+
+    private static void writeSampleChanges(ArrayNode array, List<SampleChange> samples) {
+        for (SampleChange sample : samples) {
+            ObjectNode s = array.addObject();
             s.put(SAMPLE_NAME, sample.name());
             sample.baseline().ifPresent(v -> s.put(SAMPLE_BASELINE, v));
             sample.received().ifPresent(v -> s.put(SAMPLE_RECEIVED, v));
             sample.advisoryBaseline().ifPresent(v -> s.put(SAMPLE_ADVISORY_BASELINE, v));
             sample.advisoryReceived().ifPresent(v -> s.put(SAMPLE_ADVISORY_RECEIVED, v));
         }
-        ArrayNode added = node.putArray(ADDED);
-        comparison.added().forEach(added::add);
-        ArrayNode removed = node.putArray(REMOVED);
-        comparison.removed().forEach(removed::add);
-        return node;
     }
 
     private static OptionalDouble optionalDouble(JsonNode node, String field) {

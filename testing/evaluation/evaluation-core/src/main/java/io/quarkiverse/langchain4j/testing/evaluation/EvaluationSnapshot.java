@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import io.quarkiverse.langchain4j.testing.evaluation.review.BaselineSummary;
 import tools.jackson.databind.JsonNode;
@@ -15,7 +16,8 @@ import tools.jackson.databind.ObjectMapper;
 
 /**
  * The part of an {@link EvaluationReport} that a later run can be compared with: the number of trials and, for
- * each evaluation, the sample name, its tags, whether it passed and whether it came from an advisory strategy.
+ * each evaluation, the sample name, its tags, its fingerprint, whether it passed and whether it came from an advisory
+ * strategy.
  * <p>
  * A snapshot is what a {@link BaselineStore} keeps between runs. It can be taken from a report with
  * {@link #of(EvaluationReport)} and read back from a report saved in the JSON format with {@link #read(Path)}.
@@ -44,11 +46,24 @@ public record EvaluationSnapshot(int trials, List<String> strategies, List<Recor
      * @param tags the sample tags
      * @param passed whether the evaluation passed
      * @param advisory whether the strategy was advisory, see {@link EvaluationStrategy#isAdvisory()}
+     * @param fingerprint the fingerprint of the sample, see {@link EvaluationSample#fingerprint()}, empty when unknown
      */
-    public record Record(String name, List<String> tags, boolean passed, boolean advisory) {
+    public record Record(String name, List<String> tags, boolean passed, boolean advisory, Optional<String> fingerprint) {
 
         public Record {
             tags = List.copyOf(tags);
+        }
+
+        /**
+         * A record without a fingerprint, as read from a baseline written before fingerprints were recorded.
+         *
+         * @param name the sample name
+         * @param tags the sample tags
+         * @param passed whether the evaluation passed
+         * @param advisory whether the strategy was advisory
+         */
+        public Record(String name, List<String> tags, boolean passed, boolean advisory) {
+            this(name, tags, passed, advisory, Optional.empty());
         }
     }
 
@@ -62,7 +77,7 @@ public record EvaluationSnapshot(int trials, List<String> strategies, List<Recor
         List<Record> records = new ArrayList<>();
         for (Scorer.EvaluationResult<?> evaluation : report.evaluations()) {
             records.add(new Record(evaluation.sample().name(), evaluation.sample().tags(), evaluation.passed(),
-                    evaluation.advisory()));
+                    evaluation.advisory(), evaluation.sample().fingerprint()));
         }
         return new EvaluationSnapshot(report.trials(), report.strategies(), records);
     }
@@ -106,8 +121,11 @@ public record EvaluationSnapshot(int trials, List<String> strategies, List<Recor
             for (JsonNode tag : evaluation.path("tags")) {
                 tags.add(tag.asString());
             }
+            Optional<String> fingerprint = evaluation.path("fingerprint").isString()
+                    ? Optional.of(evaluation.path("fingerprint").asString())
+                    : Optional.empty();
             records.add(new Record(evaluation.path("name").asString(), tags,
-                    evaluation.path("passed").asBoolean(), evaluation.path("advisory").asBoolean()));
+                    evaluation.path("passed").asBoolean(), evaluation.path("advisory").asBoolean(), fingerprint));
         }
         return new EvaluationSnapshot(root.path("trials").asInt(1), strategies, records);
     }
@@ -124,7 +142,7 @@ public record EvaluationSnapshot(int trials, List<String> strategies, List<Recor
     private static void addRecords(List<Record> records, BaselineSummary.Sample sample, BaselineSummary.Count count,
             boolean advisory) {
         for (int i = 0; i < count.total(); i++) {
-            records.add(new Record(sample.name(), sample.tags(), i < count.passed(), advisory));
+            records.add(new Record(sample.name(), sample.tags(), i < count.passed(), advisory, sample.fingerprint()));
         }
     }
 
@@ -135,6 +153,19 @@ public record EvaluationSnapshot(int trials, List<String> strategies, List<Recor
      */
     public List<String> sampleNames() {
         return records.stream().map(Record::name).distinct().toList();
+    }
+
+    /**
+     * The fingerprint of each sample that has one, see {@link EvaluationSample#fingerprint()}.
+     *
+     * @return the fingerprint per sample name
+     */
+    public Map<String, String> sampleFingerprints() {
+        Map<String, String> fingerprints = new LinkedHashMap<>();
+        for (Record record : records) {
+            record.fingerprint().ifPresent(f -> fingerprints.putIfAbsent(record.name(), f));
+        }
+        return fingerprints;
     }
 
     /**

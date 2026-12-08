@@ -211,6 +211,8 @@ public final class Review {
     public enum Kind {
         /** In the baseline and in the received run. */
         COMPARED,
+        /** In the baseline and in the received run, with other parameters or another expected output: not compared. */
+        REDEFINED,
         /** Only in the received run. */
         NEW,
         /** Only in the baseline. */
@@ -229,7 +231,8 @@ public final class Review {
     }
 
     /**
-     * The samples of a pending result, compared ones first, then new, then removed ones. A removed sample is not in
+     * The samples of a pending result, compared ones first, then those whose parameters or expected output changed,
+     * then new, then removed ones. A removed sample is not in
      * the received report, so its scores come from the committed baseline file, when it can be read. The samples of an
      * incompatible result are its received ones.
      *
@@ -245,6 +248,7 @@ public final class Review {
             return rows;
         }
         comparison.samples().forEach(s -> rows.add(new Row(s, Kind.COMPARED)));
+        comparison.redefined().forEach(s -> rows.add(new Row(s, Kind.REDEFINED)));
         for (String name : comparison.added()) {
             BaselineSummary.Sample sample = received.get(name);
             rows.add(new Row(sample == null ? empty(name) : received(sample), Kind.NEW));

@@ -116,7 +116,8 @@ final class ReviewCommand implements Callable<Integer> {
                 + total);
         if (result.status() != ResultStatus.INCOMPATIBLE) {
             out.println(comparison.samples().size() + " compared, " + comparison.added().size() + " new, "
-                    + comparison.removed().size() + " removed");
+                    + comparison.removed().size() + " removed"
+                    + (comparison.redefined().isEmpty() ? "" : ", " + comparison.redefined().size() + " with changed data"));
         }
         boolean advisory = result.summary().samples().stream().anyMatch(s -> s.advisory().total() > 0)
                 || rows.stream().map(Review.Row::scores)
@@ -134,7 +135,8 @@ final class ReviewCommand implements Callable<Integer> {
             SampleChange scores = r.scores();
             String[] blocking = cells(r.kind(), scores.baseline(), scores.received());
             String[] advisoryCells = cells(r.kind(), scores.advisoryBaseline(), scores.advisoryReceived());
-            String mark = r.kind() == Review.Kind.COMPARED && scores.regressed() ? "regressed" : "";
+            String mark = r.kind() == Review.Kind.REDEFINED ? "changed data"
+                    : r.kind() == Review.Kind.COMPARED && scores.regressed() ? "regressed" : "";
             out.println(line(row, advisory, scores.name(), blocking[0], blocking[1], advisoryCells[0], advisoryCells[1],
                     mark));
         }
@@ -172,7 +174,7 @@ final class ReviewCommand implements Callable<Integer> {
      */
     private static String[] cells(Review.Kind kind, OptionalDouble baseline, OptionalDouble received) {
         return switch (kind) {
-            case COMPARED, RECEIVED -> new String[] { percent(baseline), percent(received) };
+            case COMPARED, REDEFINED, RECEIVED -> new String[] { percent(baseline), percent(received) };
             case NEW -> new String[] { received.isPresent() ? "new" : "", percent(received) };
             case REMOVED -> new String[] { percent(baseline), baseline.isPresent() ? "removed" : "" };
         };

@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -18,7 +19,7 @@ import tools.jackson.databind.node.ObjectNode;
 
 /**
  * The compact form of an evaluation report that is committed as a baseline: the number of trials, the names of the
- * strategies and, for each sample, how many of its blocking and advisory evaluations passed.
+ * strategies and, for each sample, its fingerprint and how many of its blocking and advisory evaluations passed.
  * <p>
  * A summary is built from a full JSON report with {@link #fromReport(JsonNode)}, and it is stored with
  * {@link #write(Path)} and read back with {@link #read(Path)}. The stored form starts with a {@code formatVersion}
@@ -47,11 +48,24 @@ public record BaselineSummary(int trials, List<String> strategies, List<Sample> 
      * @param tags the sample tags
      * @param blocking the passed and total counts of the evaluations that decide the outcome
      * @param advisory the passed and total counts of the advisory evaluations
+     * @param fingerprint the hash of the sample's parameters and expected output, empty when unknown
      */
-    public record Sample(String name, List<String> tags, Count blocking, Count advisory) {
+    public record Sample(String name, List<String> tags, Count blocking, Count advisory, Optional<String> fingerprint) {
 
         public Sample {
             tags = List.copyOf(tags);
+        }
+
+        /**
+         * A sample without a fingerprint.
+         *
+         * @param name the sample name
+         * @param tags the sample tags
+         * @param blocking the passed and total counts of the evaluations that decide the outcome
+         * @param advisory the passed and total counts of the advisory evaluations
+         */
+        public Sample(String name, List<String> tags, Count blocking, Count advisory) {
+            this(name, tags, blocking, advisory, Optional.empty());
         }
 
         /**
@@ -84,9 +98,13 @@ public record BaselineSummary(int trials, List<String> strategies, List<Sample> 
         report.path("strategies").forEach(s -> strategies.add(s.asString()));
 
         Map<String, List<String>> tagsByName = new LinkedHashMap<>();
+        Map<String, String> fingerprints = new LinkedHashMap<>();
         Map<String, int[]> counts = new LinkedHashMap<>();
         for (JsonNode evaluation : report.path("evaluations")) {
             String name = evaluation.path("name").asString();
+            if (evaluation.path("fingerprint").isString()) {
+                fingerprints.putIfAbsent(name, evaluation.path("fingerprint").asString());
+            }
             tagsByName.computeIfAbsent(name, n -> {
                 List<String> tags = new ArrayList<>();
                 evaluation.path("tags").forEach(t -> tags.add(t.asString()));
@@ -103,7 +121,7 @@ public record BaselineSummary(int trials, List<String> strategies, List<Sample> 
 
         List<Sample> samples = new ArrayList<>();
         counts.forEach((name, c) -> samples.add(new Sample(name, tagsByName.get(name),
-                new Count(c[0], c[1]), new Count(c[2], c[3]))));
+                new Count(c[0], c[1]), new Count(c[2], c[3]), Optional.ofNullable(fingerprints.get(name)))));
         return new BaselineSummary(report.path("trials").asInt(1), strategies, samples);
     }
 
@@ -137,7 +155,10 @@ public record BaselineSummary(int trials, List<String> strategies, List<Sample> 
             }
             List<String> tags = new ArrayList<>();
             s.path("tags").forEach(t -> tags.add(t.asString()));
-            samples.add(new Sample(s.path("name").asString(), tags, count(s.path("blocking")), count(s.path("advisory"))));
+            Optional<String> fingerprint = s.path("fingerprint").isString() ? Optional.of(s.path("fingerprint").asString())
+                    : Optional.empty();
+            samples.add(new Sample(s.path("name").asString(), tags, count(s.path("blocking")), count(s.path("advisory")),
+                    fingerprint));
         }
         return new BaselineSummary(root.path("trials").asInt(1), strategies, samples);
     }
@@ -192,6 +213,7 @@ public record BaselineSummary(int trials, List<String> strategies, List<Sample> 
             node.put("name", sample.name());
             ArrayNode tagNodes = node.putArray("tags");
             sample.tags().forEach(tagNodes::add);
+            sample.fingerprint().ifPresent(f -> node.put("fingerprint", f));
             put(node, "blocking", sample.blocking());
             put(node, "advisory", sample.advisory());
         }

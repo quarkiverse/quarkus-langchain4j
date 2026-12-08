@@ -369,8 +369,50 @@ class EvaluationReportTest {
         BaselineComparison comparison = report.compareWith(baseline);
 
         assertThat(comparison.incompatibility()).contains("no sample of this run can be paired with the baseline, "
-                + "for instance because the samples were renamed or their source was recreated");
+                + "for instance because the samples were renamed, their parameters or expected output changed, or "
+                + "their source was recreated");
         assertThat(comparison.differences()).isEmpty();
+    }
+
+    @Test
+    void sampleWhoseExpectedOutputChangedIsNotCompared() {
+        EvaluationReport<String> before = new EvaluationReport<>(List.of(
+                evaluation(sample("A"), true, false), evaluation(sample("B"), true, false)), 1);
+        EvaluationSample<String> editedA = new EvaluationSample<>("A", new Parameters(), "edited", List.of());
+        EvaluationReport<String> after = new EvaluationReport<>(List.of(
+                evaluation(editedA, false, false), evaluation(sample("B"), true, false)), 1);
+
+        BaselineComparison comparison = after.compareWith(EvaluationSnapshot.of(before));
+
+        assertThat(comparison.redefined()).containsExactly("A");
+        assertThat(comparison.differences()).extracting(BaselineComparison.SampleDifference::name).containsExactly("B");
+        assertThat(comparison.added()).isEmpty();
+        assertThat(comparison.removed()).isEmpty();
+        assertThat(comparison.meanDifference()).isZero();
+    }
+
+    @Test
+    void sampleWithoutAFingerprintInTheBaselineIsCompared() {
+        // baselines written before fingerprints were recorded pair by name, as they always did
+        EvaluationSnapshot baseline = new EvaluationSnapshot(1, List.of(), List.of(record("A", true)));
+        EvaluationSample<String> editedA = new EvaluationSample<>("A", new Parameters(), "edited", List.of());
+        EvaluationReport<String> report = new EvaluationReport<>(List.of(evaluation(editedA, false, false)), 1);
+
+        BaselineComparison comparison = report.compareWith(baseline);
+
+        assertThat(comparison.redefined()).isEmpty();
+        assertThat(comparison.meanDifference()).isEqualTo(-100.0);
+    }
+
+    @Test
+    void comparisonIsIncompatibleWhenEverySampleChanged() {
+        EvaluationReport<String> before = new EvaluationReport<>(List.of(evaluation(sample("A"), true, false)), 1);
+        EvaluationSample<String> editedA = new EvaluationSample<>("A", new Parameters(), "edited", List.of());
+        EvaluationReport<String> after = new EvaluationReport<>(List.of(evaluation(editedA, true, false)), 1);
+
+        BaselineComparison comparison = after.compareWith(EvaluationSnapshot.of(before));
+
+        assertThat(comparison.incompatibility()).isPresent();
     }
 
     private static EvaluationSample<String> sample(String name) {

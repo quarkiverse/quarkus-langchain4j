@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -67,6 +68,23 @@ class BaselineSummaryTest {
                 """));
 
         assertThat(summary.strategies()).isEmpty();
+    }
+
+    @Test
+    void fingerprintsAreKeptAndSurviveARoundTrip(@TempDir Path dir) throws Exception {
+        BaselineSummary summary = BaselineSummary.fromReport(json("""
+                {"trials": 1, "evaluations": [
+                  {"name": "A", "passed": true, "advisory": false, "fingerprint": "0123456789abcdef"},
+                  {"name": "B", "passed": true, "advisory": false}]}
+                """));
+        Path file = dir.resolve("id.json");
+
+        summary.write(file);
+
+        assertThat(summary.samples()).extracting(Sample::fingerprint)
+                .containsExactly(Optional.of("0123456789abcdef"), Optional.empty());
+        assertThat(BaselineSummary.read(file)).isEqualTo(summary);
+        assertThat(MAPPER.readTree(file.toFile()).get("samples").get(1).has("fingerprint")).isFalse();
     }
 
     @Test
