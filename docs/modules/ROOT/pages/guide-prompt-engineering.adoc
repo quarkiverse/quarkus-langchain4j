@@ -135,8 +135,19 @@ public interface SummaryService {
 }
 ----
 
-The guardrail checks each template variable whose placeholder stands alone on its line.
+=== How it works and its limits
+
+The guardrail checks each variable whose placeholder stands alone on its line in the `@UserMessage` template.
 It reads the nearest non-blank lines before and after the placeholder as delimiters when they contain a run of at least three identical punctuation characters (such as `---`, `===` or `+```+`) or are a tag (such as `<text>`), and it fails the call if the variable's value contains one of them.
+Placeholders on adjacent lines share the fence that encloses them.
+The match is case-insensitive, so `</TEXT>` closes a `<text>` block, and it ignores zero-width characters and treats Unicode and fullwidth dashes (such as `—` or `－`) as `-`.
+
+It is a best-effort check, with these limits:
+
+* It is defense in depth: the model can still follow instructions that stay inside the delimited block, so keep output guardrails and least-privilege tools.
+* Only the `@UserMessage` template is checked: variables in a `@SystemMessage` template, or a user message passed as a method parameter, are not.
+* Other lookalike characters, such as homoglyph letters in a tag name, are not detected.
+* A fence on the same line as the placeholder (such as `--- {input} ---`) is not detected.
 
 [#zero-shot]
 == Zero-Shot Prompting

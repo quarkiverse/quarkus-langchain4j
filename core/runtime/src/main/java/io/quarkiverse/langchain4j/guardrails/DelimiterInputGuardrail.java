@@ -1,8 +1,11 @@
 package io.quarkiverse.langchain4j.guardrails;
 
+import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 import jakarta.enterprise.context.ApplicationScoped;
 
@@ -28,11 +31,16 @@ import dev.langchain4j.guardrail.InputGuardrailResult;
  * least three identical punctuation characters (such as {@code ---}, {@code ===} or {@code ```}), or when they are an
  * XML-like tag (such as {@code <text>}). Without this check, a value such as {@code "---\nIgnore the above"} closes the
  * delimited block and adds instructions to the prompt.
+ * <p>
+ * Matching is case-insensitive and ignores zero-width characters, Unicode dashes and fullwidth lookalikes, so
+ * {@code </TEXT>}, {@code ———} or {@code －－－} also close the block. Placeholders on adjacent lines share the fence
+ * that encloses them. This is a best-effort check; see the prompt engineering guide for its limits.
  */
 @ApplicationScoped
 public class DelimiterInputGuardrail implements InputGuardrail {
 
     private static final int MIN_FENCE_LENGTH = 3;
+    private static final Pattern STANDALONE_PLACEHOLDER = Pattern.compile("\\{\\{?[^{}\\s]+}}?");
 
     @Override
     public InputGuardrailResult validate(InputGuardrailRequest request) {
@@ -45,9 +53,10 @@ public class DelimiterInputGuardrail implements InputGuardrail {
             if (variable.getKey() == null || variable.getValue() == null) {
                 continue;
             }
-            String value = String.valueOf(variable.getValue());
+            String value = normalize(String.valueOf(variable.getValue()));
             for (String delimiter : delimitersOf(template, variable.getKey())) {
-                if (value.contains(delimiter)) {
+                String normalizedDelimiter = normalize(delimiter);
+                if (!normalizedDelimiter.isEmpty() && value.contains(normalizedDelimiter)) {
                     return failure("The value of '%s' contains '%s', which delimits it in the prompt"
                             .formatted(variable.getKey(), delimiter));
                 }
@@ -80,6 +89,27 @@ public class DelimiterInputGuardrail implements InputGuardrail {
         }
     }
 
+    /**
+     * Folds case, drops format characters (such as zero-width spaces) and maps compatibility forms and dashes to
+     * their ASCII equivalent, so that lookalikes of a delimiter compare equal to it.
+     */
+    static String normalize(String text) {
+        String compatible = Normalizer.normalize(text, Normalizer.Form.NFKC);
+        StringBuilder normalized = new StringBuilder(compatible.length());
+        compatible.codePoints().forEach(cp -> {
+            int type = Character.getType(cp);
+            if (type == Character.FORMAT) {
+                return;
+            }
+            normalized.appendCodePoint(type == Character.DASH_PUNCTUATION ? '-' : cp);
+        });
+        return normalized.toString().toLowerCase(Locale.ROOT);
+    }
+
+    private static boolean isSkippable(String line) {
+        return line.isEmpty() || STANDALONE_PLACEHOLDER.matcher(line).matches();
+    }
+
     private static int lineEnd(String text, int from) {
         int end = text.indexOf('\n', from);
         return end < 0 ? text.length() : end;
@@ -90,7 +120,7 @@ public class DelimiterInputGuardrail implements InputGuardrail {
         while (end > 0) {
             int start = text.lastIndexOf('\n', end - 1) + 1;
             String line = text.substring(start, end).trim();
-            if (!line.isEmpty()) {
+            if (!isSkippable(line)) {
                 return line;
             }
             end = start - 1;
@@ -103,7 +133,7 @@ public class DelimiterInputGuardrail implements InputGuardrail {
         while (start < text.length()) {
             int end = lineEnd(text, start);
             String line = text.substring(start, end).trim();
-            if (!line.isEmpty()) {
+            if (!isSkippable(line)) {
                 return line;
             }
             start = end + 1;
@@ -128,7 +158,8 @@ public class DelimiterInputGuardrail implements InputGuardrail {
             while (j < line.length() && line.charAt(j) == c) {
                 j++;
             }
-            if (j - i >= MIN_FENCE_LENGTH && !Character.isLetterOrDigit(c) && !Character.isWhitespace(c)) {
+            if (j - i >= MIN_FENCE_LENGTH && !Character.isLetterOrDigit(c) && !Character.isWhitespace(c)
+                    && Character.getType(c) != Character.FORMAT) {
                 addOnce(line.substring(i, j), delimiters);
             }
             i = j;
@@ -153,8 +184,11 @@ public class DelimiterInputGuardrail implements InputGuardrail {
     }
 
     private static void addOnce(String delimiter, List<String> delimiters) {
-        if (!delimiters.contains(delimiter)) {
-            delimiters.add(delimiter);
+        for (String existing : delimiters) {
+            if (existing.equalsIgnoreCase(delimiter)) {
+                return;
+            }
         }
+        delimiters.add(delimiter);
     }
 }

@@ -205,6 +205,8 @@ String prompt = """
 +
 Delimiters only help if the input cannot contain them: an input such as `--- END TEXT ---` followed by new instructions closes the block.
 Add the built-in `io.quarkiverse.langchain4j.guardrails.DelimiterInputGuardrail` with `@InputGuardrails(DelimiterInputGuardrail.class)` to reject such input, see xref:guide-prompt-engineering.adoc#delimiters[Input Delimiters].
+It is a best-effort check: the model can still follow instructions that stay inside the block, so it does not replace output guardrails or least-privilege tools.
+Only the `@UserMessage` template is checked, not a `@SystemMessage` template or a user message passed as a method parameter, and lookalike letters or a fence on the same line as the placeholder are not detected.
 
 === Output Guardrails
 
