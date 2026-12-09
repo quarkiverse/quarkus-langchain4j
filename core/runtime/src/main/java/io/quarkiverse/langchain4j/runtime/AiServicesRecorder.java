@@ -414,6 +414,8 @@ public class AiServicesRecorder {
                     aiServiceContext.eventListenerRegistrar
                             .shouldThrowExceptionOnEventError(info.shouldThrowExceptionOnEventError());
 
+                    quarkusAiServices.storeRetrievedContentInChatMemory(info.storeRetrievedContentInChatMemory());
+
                     // @Skills annotation support — store class-level names for per-method resolution in doImplement0()
                     if (info.skillNames() != null) {
                         aiServiceContext.classLevelSkillNames = info.skillNames();

@@ -670,6 +670,10 @@ public class AiServicesProcessor {
                     ? instance.value("shouldThrowExceptionOnEventError").asBoolean()
                     : false;
 
+            boolean storeRetrievedContentInChatMemory = instance.value("storeRetrievedContentInChatMemory") != null
+                    ? instance.value("storeRetrievedContentInChatMemory").asBoolean()
+                    : true;
+
             DotName systemMessageProviderClassDotName = null;
             AnnotationValue systemMessageProviderSupplierValue = instance.value("systemMessageProviderSupplier");
             if (systemMessageProviderSupplierValue != null) {
@@ -739,6 +743,7 @@ public class AiServicesProcessor {
                     // we need to make these @DefaultBean because there could be other CDI beans of the same type that need to take precedence
                     impliedRegisterAiServiceTarget.contains(declarativeAiServiceClassInfo.name()),
                     shouldThrowExceptionOnEventError,
+                    storeRetrievedContentInChatMemory,
                     chatMemoryFlushStrategySupplierClassDotName,
                     skillNames,
                     hasMethodLevelSkills));
@@ -1443,6 +1448,7 @@ public class AiServicesProcessor {
                                     allowContinuousForcedToolCalling,
                                     bi.getExecuteToolsConcurrently(),
                                     bi.isShouldThrowExceptionOnEventError(),
+                                    bi.isStoreRetrievedContentInChatMemory(),
                                     defaultMemoryIdProviderClassName,
                                     bi.getSkillNames(),
                                     registerInvocationSummaryListener)))

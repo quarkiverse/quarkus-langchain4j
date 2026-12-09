@@ -194,6 +194,11 @@ Marks a class or an interface as an AI Service managed by CDI, creating a bean f
 |`false`
 |By default such errors are handled silently.
 
+|`storeRetrievedContentInChatMemory`
+|Whether the user message augmented by the `RetrievalAugmentor` (RAG), including the retrieved content, is the one stored in the chat memory.
+|`true`
+|With `false`, only the original user message is stored while the augmented one is still sent to the model, keeping retrieved content out of the conversation history and out of a persistent `ChatMemoryStore`.
+
 |===
 
 In most cases, using an empty `@RegisterAiService` is sufficient, as it defaults to the configured model:

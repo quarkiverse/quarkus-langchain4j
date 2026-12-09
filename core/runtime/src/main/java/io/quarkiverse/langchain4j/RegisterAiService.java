@@ -258,6 +258,21 @@ public @interface RegisterAiService {
     boolean shouldThrowExceptionOnEventError() default false;
 
     /**
+     * Whether the user message augmented by the {@link RetrievalAugmentor} (RAG) is the one stored in the
+     * {@link ChatMemory}.
+     * <p>
+     * By default ({@code true}), the augmented user message, including the retrieved content, is stored in the chat
+     * memory, so the model sees the same content on subsequent turns.
+     * <p>
+     * If {@code false}, only the original user message (before RAG augmentation) is stored in the chat memory, while
+     * the augmented message is still sent to the model. This keeps retrieved content out of the conversation history
+     * (and out of a persistent {@link ChatMemoryStore}) and keeps the memory smaller.
+     * <p>
+     * Equivalent to {@code AiServices.storeRetrievedContentInChatMemory(boolean)}.
+     */
+    boolean storeRetrievedContentInChatMemory() default true;
+
+    /**
      * Marker that is used to tell Quarkus to use the {@link ChatModel} that has been configured as a CDI bean by
      * any of the extensions providing such capability (such as {@code quarkus-langchain4j-openai} and
      * {@code quarkus-langchain4j-hugging-face}).

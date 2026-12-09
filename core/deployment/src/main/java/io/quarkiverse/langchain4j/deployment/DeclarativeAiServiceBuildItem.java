@@ -45,6 +45,7 @@ public final class DeclarativeAiServiceBuildItem extends MultiBuildItem {
     private final Boolean executeToolsConcurrently;
     private final boolean makeDefaultBean;
     private final boolean shouldThrowExceptionOnEventError;
+    private final boolean storeRetrievedContentInChatMemory;
     private final DotName chatMemoryFlushStrategySupplierClassDotName;
     private final List<String> skillNames;
     private final boolean hasMethodLevelSkills;
@@ -79,6 +80,7 @@ public final class DeclarativeAiServiceBuildItem extends MultiBuildItem {
             boolean allowContinuousForcedToolCalling,
             Boolean executeToolsConcurrently,
             boolean makeDefaultBean, boolean shouldThrowExceptionOnEventError,
+            boolean storeRetrievedContentInChatMemory,
             DotName chatMemoryFlushStrategySupplierClassDotName,
             List<String> skillNames,
             boolean hasMethodLevelSkills) {
@@ -112,6 +114,7 @@ public final class DeclarativeAiServiceBuildItem extends MultiBuildItem {
         this.executeToolsConcurrently = executeToolsConcurrently;
         this.makeDefaultBean = makeDefaultBean;
         this.shouldThrowExceptionOnEventError = shouldThrowExceptionOnEventError;
+        this.storeRetrievedContentInChatMemory = storeRetrievedContentInChatMemory;
         this.chatMemoryFlushStrategySupplierClassDotName = chatMemoryFlushStrategySupplierClassDotName;
         this.skillNames = skillNames;
         this.hasMethodLevelSkills = hasMethodLevelSkills;
@@ -219,6 +222,10 @@ public final class DeclarativeAiServiceBuildItem extends MultiBuildItem {
 
     public boolean isShouldThrowExceptionOnEventError() {
         return shouldThrowExceptionOnEventError;
+    }
+
+    public boolean isStoreRetrievedContentInChatMemory() {
+        return storeRetrievedContentInChatMemory;
     }
 
     public record DeclarativeAiServiceInputGuardrails(List<ClassInfo> inputGuardrailClassInfos) {
