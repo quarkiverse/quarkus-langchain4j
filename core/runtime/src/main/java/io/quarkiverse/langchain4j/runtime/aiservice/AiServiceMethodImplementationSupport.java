@@ -344,6 +344,9 @@ public class AiServiceMethodImplementationSupport {
             skillsSystemMessage = configurator.buildSkillsSystemMessage(effectiveSkillNames);
         }
 
+        // the user message before RAG augmentation; it is what gets stored in the chat memory when
+        // AiServices.storeRetrievedContentInChatMemory(false) was requested
+        UserMessage originalUserMessage = userMessage;
         AugmentationResult augmentationResult = null;
         if (context.retrievalAugmentor != null) {
             Metadata metadata = Metadata.builder()
@@ -383,9 +386,13 @@ public class AiServiceMethodImplementationSupport {
 
         List<ChatMessage> messagesToSend;
         if (context.hasChatMemory()) {
-            messagesToSend = createMessagesToSendForExistingMemory(systemMessage, userMessage, committableChatMemory,
-                    needsMemorySeed,
-                    context, methodCreateInfo);
+            // with storeRetrievedContentInChatMemory(false) the memory keeps the user message as it was before RAG
+            // augmentation, while the model is still sent the augmented one (mirrors upstream DefaultAiServices)
+            ChatMessage userMessageToStore = (augmentationResult != null && !context.storeRetrievedContentInChatMemory)
+                    ? originalUserMessage
+                    : userMessage;
+            messagesToSend = createMessagesToSendForExistingMemory(systemMessage, userMessage, userMessageToStore,
+                    committableChatMemory, needsMemorySeed, context, methodCreateInfo);
         } else {
             messagesToSend = createMessagesToSendForNoMemory(systemMessage, userMessage, needsMemorySeed, context,
                     methodCreateInfo);
@@ -1062,6 +1069,7 @@ public class AiServiceMethodImplementationSupport {
     @SuppressWarnings("OptionalUsedAsFieldOrParameterType")
     private static List<ChatMessage> createMessagesToSendForExistingMemory(Optional<SystemMessage> systemMessage,
             ChatMessage userMessage,
+            ChatMessage userMessageToStore,
             CommittableChatMemory chatMemory,
             boolean needsMemorySeed,
             QuarkusAiServiceContext context,
@@ -1080,8 +1088,19 @@ public class AiServiceMethodImplementationSupport {
             }
         }
 
-        chatMemory.add(userMessage);
-        return chatMemory.messages();
+        if (userMessageToStore == userMessage) {
+            chatMemory.add(userMessage);
+            return chatMemory.messages();
+        }
+
+        chatMemory.add(userMessageToStore);
+        List<ChatMessage> result = new ArrayList<>(chatMemory.messages());
+        if (!result.isEmpty() && result.get(result.size() - 1) == userMessageToStore) {
+            result.set(result.size() - 1, userMessage);
+        } else {
+            result.add(userMessage);
+        }
+        return result;
     }
 
     @SuppressWarnings("OptionalUsedAsFieldOrParameterType")

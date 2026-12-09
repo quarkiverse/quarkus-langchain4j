@@ -39,6 +39,7 @@ public record DeclarativeAiServiceCreateInfo(
         boolean allowContinuousForcedToolCalling,
         Boolean executeToolsConcurrently,
         boolean shouldThrowExceptionOnEventError,
+        boolean storeRetrievedContentInChatMemory,
         String defaultMemoryIdProviderClassName,
         List<String> skillNames,
         boolean registerInvocationSummaryListener) {
