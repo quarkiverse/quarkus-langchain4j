@@ -527,6 +527,40 @@ quarkus.otel.resource.attributes=project_name=${FI_PROJECT_NAME},project_type=ob
 
 Run the same AI service example shown above and open your project in Future AGI Observe.
 
+=== cetra
+
+You can also send Quarkus LangChain4j traces to https://cetra.sh[cetra], an open-source LLM observability and evaluation platform, via OpenTelemetry. The https://cetra.sh/docs/integrations/quarkus-langchain4j/[cetra guide for Quarkus LangChain4j] has a complete example and lists the spans it records.
+
+==== Step 1: Enable OpenTelemetry in Quarkus LangChain4j
+
+Use the same setup as in the Langfuse section:
+
+* Add the `quarkus-opentelemetry` dependency
+* Set `quarkus.otel.exporter.otlp.traces.protocol=http/protobuf`
+* Optionally enable prompt, completion and tool content via `quarkus.langchain4j.tracing.*` (all off by default)
+
+==== Step 2: Configure the cetra OTLP endpoint and headers
+
+Quarkus appends `/v1/traces` to the endpoint, so the value is the base URL of cetra: `https://eu1.cetra.sh` on cetra Cloud, or `http://localhost:8080` for a self-hosted server. The `Authorization` header carries a cetra project API key (`sk-cetra-...`). With `CETRA_API_KEY` set in your environment:
+
+[source,bash]
+----
+export QUARKUS_OTEL_EXPORTER_OTLP_ENDPOINT=https://eu1.cetra.sh
+export QUARKUS_OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer ${CETRA_API_KEY}"
+----
+
+Or configure in `application.properties`:
+
+[source,properties]
+----
+quarkus.otel.exporter.otlp.endpoint=https://eu1.cetra.sh
+quarkus.otel.exporter.otlp.headers=Authorization=Bearer ${CETRA_API_KEY}
+----
+
+==== Step 3: Run a test AI operation
+
+Run the same AI service example shown above and verify traces in your cetra project.
+
 == Auditing
 
 :langchain4j-observability-url: https://docs.langchain4j.dev/tutorials/observability
