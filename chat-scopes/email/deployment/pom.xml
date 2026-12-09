@@ -51,7 +51,7 @@
     </dependency>
   </dependencies>
   <properties>
-    <greenmail.version>2.1.8</greenmail.version>
+    <greenmail.version>2.1.16</greenmail.version>
   </properties>
   <build>
     <plugins>
