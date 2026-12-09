@@ -1,4 +1,4 @@
-package io.quarkiverse.langchain4j.test.coroutines;
+package io.quarkiverse.langchain4j.kotlin.deployment;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -28,7 +28,7 @@ import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
 import dev.langchain4j.model.output.FinishReason;
 import dev.langchain4j.model.output.TokenUsage;
 import io.quarkiverse.langchain4j.RegisterAiService;
-import io.quarkus.test.QuarkusUnitTest;
+import io.quarkus.test.QuarkusExtensionTest;
 import io.smallrye.mutiny.Multi;
 import kotlin.Unit;
 import kotlin.coroutines.Continuation;
@@ -47,7 +47,7 @@ import kotlinx.coroutines.flow.FlowCollector;
 public class KotlinSuspendAndFlowAiServiceTest {
 
     @RegisterExtension
-    static final QuarkusUnitTest unitTest = new QuarkusUnitTest()
+    static final QuarkusExtensionTest unitTest = new QuarkusExtensionTest()
             .setArchiveProducer(() -> ShrinkWrap.create(JavaArchive.class)
                     .addClasses(SuspendAssistant.class, FlowAssistant.class,
                             RecordingChatModelSupplier.class, RecordingChatModel.class,

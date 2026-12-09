@@ -127,6 +127,7 @@ import io.quarkiverse.langchain4j.runtime.tool.QuarkusToolExecutor;
 import io.quarkiverse.langchain4j.runtime.types.TypeSignatureParser;
 import io.quarkiverse.langchain4j.runtime.types.TypeUtil;
 import io.quarkiverse.langchain4j.spi.DefaultMemoryIdProvider;
+import io.quarkiverse.langchain4j.spi.KotlinCoroutineSupportHolder;
 import io.quarkus.arc.Arc;
 import io.quarkus.arc.InstanceHandle;
 import io.quarkus.runtime.BlockingOperationControl;
@@ -173,7 +174,7 @@ public class AiServiceMethodImplementationSupport {
         if (input.createInfo.isKotlinSuspend()) {
             // a Kotlin suspend function: run the invocation on a worker thread and either return the result directly
             // or resume the continuation once the invocation completes, so the calling coroutine is never blocked
-            return KotlinCoroutineSupport.suspend(createExecutor(), input.continuation,
+            return KotlinCoroutineSupportHolder.instance().suspend(createExecutor(), input.continuation,
                     () -> implementInternal(input));
         }
         return implementInternal(input);
@@ -221,7 +222,7 @@ public class AiServiceMethodImplementationSupport {
 
             if (createInfo.isKotlinFlow()) {
                 // the method returns a Kotlin Flow, the Multi-shape stream needs to be converted
-                result = KotlinCoroutineSupport.toFlow((Multi<?>) result);
+                result = KotlinCoroutineSupportHolder.instance().toFlow((Multi<?>) result);
             }
 
             return result;
