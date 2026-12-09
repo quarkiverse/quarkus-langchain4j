@@ -157,6 +157,8 @@ In agentic conversations, tool outputs usually dominate the context, so pruning 
 Summarization only happens when pruning and collapsing do not reach the target, and `token-window`, as the last step, drops the oldest segments until the view fits the target, keeping the latest question and its tool calls whatever their size.
 Keep a window strategy at the end of your own pipelines for the same reason.
 
+A step can keep something through the steps that follow it with a <<pinned-messages,pinned message>>.
+
 [#tool-output-pruning]
 === Tool output pruning
 
@@ -445,6 +447,29 @@ The `CompactionContext` gives access to the budget (`context.fits(messages)`, `c
 Create new messages with `CompactionMessages` (for example `CompactionMessages.summary(text)`), so they are marked as derived and never stored.
 Application strategies are shared by all profiles.
 
+[#pinned-messages]
+=== Pinning a message
+
+In a pipeline, a step may extract something that the following steps must keep, for example facts of the turns that `rolling-summary` then summarizes or that `token-window` drops.
+The step returns it in a _pinned_ message, created with `CompactionMessages.pinned(text)` and placed after the system messages:
+
+[source,java]
+----
+List<Conversation.Segment> segments = new ArrayList<>();
+segments.add(new Conversation.Segment(Conversation.Kind.SUMMARY, List.of(CompactionMessages.pinned(facts))));
+segments.addAll(conversation.segments());
+return conversation.assemble(segments);
+----
+
+The following steps do not receive the pinned message.
+They compact the rest of the view, for a token target lowered by its tokens, and the pipeline puts it back after the system messages.
+After the last step, the pipeline drops the pinned messages in two cases: when the view fits the target without them, and when it exceeds the usable window with them.
+A view that is above the target for another reason, such as a large tool output of the current turn, keeps them.
+
+A pinned message takes its tokens from every view, so keep it small.
+For everything else it is a summary: it is fenced, introduced as data, and folded into the following user message.
+Only a pipeline keeps it: a strategy used on its own handles it as any other summary, and so does the `token-window` applied to a degraded view.
+
 === Replacing the building blocks
 
 The following beans are default beans: declare your own bean of the same type to replace them.
@@ -583,7 +608,7 @@ WARNING: Evaluations call real models: the summarizer while replaying, then, for
 * *Message ages are kept in memory.* After a restart, or when the state of a conversation is evicted, the age of its stored messages is unknown: `time-decay` and `retention.max-age` treat them as recent.
 * *Concurrent calls on the same conversation* are merged when they write through `set()`, but with the default (`DEFERRED`) xref:messages-and-memory.adoc#_chat_memory_flush_strategy[flush strategy] the last call to complete wins, as with the default chat memory. Avoid concurrent calls with the same memory id.
 * *Media costs are estimates.* Without a `TokenCountEstimator` that understands images, audio, video and PDF, their tokens are approximated by a fixed cost per content, whatever their size or resolution.
-* *Summaries reach the model in a user message.* They are fenced, introduced as data and attributed to their sources, but text from tool outputs still arrives with the role of the user. Do not rely on the fence alone against prompt injection in tool outputs.
+* *Summaries reach the model in a user message.* They are fenced, introduced as data and attributed to their sources, but text from tool outputs still arrives with the role of the user. Do not rely on the fence alone against prompt injection in tool outputs. This also holds for a <<pinned-messages,pinned message>>, whose text is chosen by the strategy that creates it.
 * *Summaries are computed synchronously,* while the conversation is read, which adds latency to the call that triggers them.
 
 [#configuration-reference]
