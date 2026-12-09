@@ -128,6 +128,24 @@ public class MedicalExpert {
 }
 ----
 
+By default, an AI agent call ends with an exception when the model asks for a tool that the agent does not have.
+To answer the model instead and let the call continue, declare a bean of type `Function<ToolExecutionRequest, ToolExecutionResultMessage>`.
+It is the `hallucinatedToolNameStrategy` of every AI agent of the application, without any annotation on the agents:
+
+[source,java]
+----
+@ApplicationScoped
+public class UnknownToolStrategy implements Function<ToolExecutionRequest, ToolExecutionResultMessage> {
+
+    @Override
+    public ToolExecutionResultMessage apply(ToolExecutionRequest request) {
+        return ToolExecutionResultMessage.from(request, "Unknown tool: " + request.name());
+    }
+}
+----
+
+The application can have only one such bean.
+
 === Non-AI Agents
 
 Plain Java code (not backed by an LLM) can participate in agent workflows.

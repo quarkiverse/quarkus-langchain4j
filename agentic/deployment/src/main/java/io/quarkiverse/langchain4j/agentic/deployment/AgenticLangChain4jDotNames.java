@@ -2,11 +2,16 @@ package io.quarkiverse.langchain4j.agentic.deployment;
 
 import java.util.List;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 import org.eclipse.microprofile.config.inject.ConfigProperty;
+import org.jboss.jandex.ClassType;
 import org.jboss.jandex.DotName;
+import org.jboss.jandex.ParameterizedType;
+import org.jboss.jandex.Type;
 
+import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agentic.Agent;
 import dev.langchain4j.agentic.agent.ErrorContext;
 import dev.langchain4j.agentic.agent.ErrorRecoveryResult;
@@ -36,6 +41,7 @@ import dev.langchain4j.agentic.declarative.ToolsSupplier;
 import dev.langchain4j.agentic.observability.AgentListener;
 import dev.langchain4j.agentic.scope.AgenticScope;
 import dev.langchain4j.agentic.scope.ResultWithAgenticScope;
+import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.invocation.InvocationParameters;
 import dev.langchain4j.service.MemoryId;
 import io.quarkus.arc.processor.DotNames;
@@ -70,6 +76,10 @@ public final class AgenticLangChain4jDotNames {
     public static final DotName RESULT_WITH_AGENTIC_SCOPE = DotName.createSimple(ResultWithAgenticScope.class);
 
     public static final DotName ACTIVATION_CONDITION = DotName.createSimple(ActivationCondition.class.getName());
+    public static final Type HALLUCINATED_TOOL_NAME_STRATEGY = ParameterizedType.create(DotName.createSimple(Function.class),
+            new Type[] { ClassType.create(DotName.createSimple(ToolExecutionRequest.class)),
+                    ClassType.create(DotName.createSimple(ToolExecutionResultMessage.class)) },
+            null);
     public static final DotName AGENT_LISTENER = DotName.createSimple(AgentListener.class.getName());
     public static final DotName AGENT_LISTENER_SUPPLIER = DotName.createSimple(AgentListenerSupplier.class.getName());
     public static final DotName CHAT_MEMORY_PROVIDER_SUPPLIER = DotName

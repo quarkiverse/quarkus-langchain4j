@@ -1424,6 +1424,15 @@ public class AgenticProcessor {
             unremovableProducer.produce(UnremovableBeanBuildItem.beanTypes(AgenticLangChain4jDotNames.AGENT_LISTENER));
         }
 
+        if (!beanDiscovery.beanStream().withBeanType(AgenticLangChain4jDotNames.HALLUCINATED_TOOL_NAME_STRATEGY).isEmpty()) {
+            unremovableProducer.produce(new UnremovableBeanBuildItem(new Predicate<BeanInfo>() {
+                @Override
+                public boolean test(BeanInfo bean) {
+                    return bean.getTypes().contains(AgenticLangChain4jDotNames.HALLUCINATED_TOOL_NAME_STRATEGY);
+                }
+            }));
+        }
+
         if (!detectedAiAgentBuildItems.isEmpty()) {
             beanDiscovery.beanStream()
                     .withBeanType(AgenticLangChain4jDotNames.AGENT_LISTENER)

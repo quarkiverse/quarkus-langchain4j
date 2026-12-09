@@ -17,6 +17,7 @@ import jakarta.enterprise.util.TypeLiteral;
 
 import org.jboss.logging.Logger;
 
+import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agentic.AgenticServices;
 import dev.langchain4j.agentic.AgenticServices.AgentConfigurator;
 import dev.langchain4j.agentic.agent.DecisionAgentBuilder;
@@ -27,6 +28,7 @@ import dev.langchain4j.agentic.observability.AgentListener;
 import dev.langchain4j.agentic.observability.AgentMonitor;
 import dev.langchain4j.agentic.observability.ComposedAgentListener;
 import dev.langchain4j.agentic.scope.AgenticScopeSerializer;
+import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.decision.DecisionModel;
@@ -459,6 +461,8 @@ public class AgenticRecorder {
     };
     private static final TypeLiteral<Instance<AgentListener>> AGENT_LISTENER_INSTANCE = new TypeLiteral<>() {
     };
+    private static final TypeLiteral<Function<ToolExecutionRequest, ToolExecutionResultMessage>> HALLUCINATED_TOOL_NAME_STRATEGY_INSTANCE = new TypeLiteral<>() {
+    };
 
     /**
      * @param toolProviders the {@code ToolProvider} beans, for the agents with an MCP tool box
@@ -522,6 +526,12 @@ public class AgenticRecorder {
                 BiFunction<String, InvocationContext, String> transformer = (
                         msg, ctx) -> (msg != null && !msg.isBlank()) ? msg + "\n\n" + skillsMsg : skillsMsg;
                 agentBuilder.systemMessageTransformer(transformer);
+            }
+
+            Instance<Function<ToolExecutionRequest, ToolExecutionResultMessage>> hallucinatedToolNameStrategies = Arc
+                    .container().select(HALLUCINATED_TOOL_NAME_STRATEGY_INSTANCE);
+            if (!hallucinatedToolNameStrategies.isUnsatisfied()) {
+                agentBuilder.hallucinatedToolNameStrategy(hallucinatedToolNameStrategies.get());
             }
 
             // AgentListener support (unconditional — build-time always adds the injection point)
