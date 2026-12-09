@@ -1,6 +1,9 @@
 package io.quarkiverse.langchain4j.bedrock.deployment;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.util.concurrent.atomic.AtomicReference;
 
 import jakarta.inject.Inject;
 
@@ -15,6 +18,8 @@ import org.junit.jupiter.api.extension.RegisterExtension;
 import dev.langchain4j.model.ModelDisabledException;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.StreamingChatModel;
+import dev.langchain4j.model.chat.response.ChatResponse;
+import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
 import io.quarkus.test.QuarkusExtensionTest;
 
 @DisplayNameGeneration(DisplayNameGenerator.ReplaceUnderscores.class)
@@ -46,10 +51,26 @@ class BedrockChatModelDisabledTest {
     void should_disable_streaming_chat_model() {
         // given
 
+        var error = new AtomicReference<Throwable>();
+
         // when
-        ThrowableAssert.ThrowingCallable callable = () -> streamingChatModel.chat("Hello, how are you today?", null);
+        try {
+            streamingChatModel.chat("Hello, how are you today?", new StreamingChatResponseHandler() {
+                @Override
+                public void onCompleteResponse(ChatResponse completeResponse) {
+                }
+
+                @Override
+                public void onError(Throwable t) {
+                    error.set(t);
+                }
+            });
+        } catch (ModelDisabledException e) {
+            // LangChain4j 1.24.0 throws it; since 1.25.0 it is reported to onError
+            error.set(e);
+        }
 
         // then
-        assertThatThrownBy(callable).isInstanceOf(ModelDisabledException.class);
+        assertThat(error.get()).isInstanceOf(ModelDisabledException.class);
     }
 }
