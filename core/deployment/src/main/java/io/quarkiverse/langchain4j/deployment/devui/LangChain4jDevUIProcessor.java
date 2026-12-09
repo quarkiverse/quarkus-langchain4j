@@ -28,12 +28,20 @@ import io.quarkiverse.langchain4j.deployment.items.InProcessEmbeddingBuildItem;
 import io.quarkiverse.langchain4j.deployment.items.SelectedChatModelProviderBuildItem;
 import io.quarkiverse.langchain4j.runtime.devui.ChatJsonRPCService;
 import io.quarkiverse.langchain4j.runtime.devui.EmbeddingStoreJsonRPCService;
+import io.quarkiverse.langchain4j.runtime.devui.ToolErrorLog;
+import io.quarkiverse.langchain4j.runtime.devui.ToolErrorLogRecorder;
 import io.quarkiverse.langchain4j.runtime.tool.ToolMethodCreateInfo;
 import io.quarkiverse.langchain4j.runtime.tool.guardrails.ToolGuardrailAnnotationLiteral;
+import io.quarkus.arc.deployment.AdditionalBeanBuildItem;
+import io.quarkus.arc.deployment.BeanContainerBuildItem;
 import io.quarkus.deployment.IsDevelopment;
+import io.quarkus.deployment.IsLocalDevelopment;
 import io.quarkus.deployment.annotations.BuildProducer;
 import io.quarkus.deployment.annotations.BuildStep;
+import io.quarkus.deployment.annotations.ExecutionTime;
+import io.quarkus.deployment.annotations.Record;
 import io.quarkus.devjsonrpc.spi.JsonRPCProvidersBuildItem;
+import io.quarkus.devui.spi.buildtime.FooterLogBuildItem;
 import io.quarkus.devui.spi.page.CardPageBuildItem;
 import io.quarkus.devui.spi.page.Page;
 
@@ -277,6 +285,18 @@ public class LangChain4jDevUIProcessor {
             }
         }
         return systemMessages;
+    }
+
+    @BuildStep(onlyIf = IsLocalDevelopment.class)
+    void toolErrorLogBean(BuildProducer<AdditionalBeanBuildItem> additionalBeans) {
+        additionalBeans.produce(AdditionalBeanBuildItem.unremovableOf(ToolErrorLog.class));
+    }
+
+    @BuildStep(onlyIf = IsLocalDevelopment.class)
+    @Record(ExecutionTime.RUNTIME_INIT)
+    void toolErrorFooterLog(ToolErrorLogRecorder recorder, BeanContainerBuildItem beanContainer,
+            BuildProducer<FooterLogBuildItem> footerLogs) {
+        footerLogs.produce(new FooterLogBuildItem("ToolErrors", recorder.publisher(beanContainer.getValue())));
     }
 
     @BuildStep
