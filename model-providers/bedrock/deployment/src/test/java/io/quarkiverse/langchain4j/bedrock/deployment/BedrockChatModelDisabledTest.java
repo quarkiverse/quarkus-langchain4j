@@ -50,25 +50,19 @@ class BedrockChatModelDisabledTest {
     @Test
     void should_disable_streaming_chat_model() {
         // given
-
         var error = new AtomicReference<Throwable>();
 
         // when
-        try {
-            streamingChatModel.chat("Hello, how are you today?", new StreamingChatResponseHandler() {
-                @Override
-                public void onCompleteResponse(ChatResponse completeResponse) {
-                }
+        streamingChatModel.chat("Hello, how are you today?", new StreamingChatResponseHandler() {
+            @Override
+            public void onCompleteResponse(ChatResponse completeResponse) {
+            }
 
-                @Override
-                public void onError(Throwable t) {
-                    error.set(t);
-                }
-            });
-        } catch (ModelDisabledException e) {
-            // LangChain4j 1.24.0 throws it; since 1.25.0 it is reported to onError
-            error.set(e);
-        }
+            @Override
+            public void onError(Throwable t) {
+                error.set(t);
+            }
+        });
 
         // then
         assertThat(error.get()).isInstanceOf(ModelDisabledException.class);

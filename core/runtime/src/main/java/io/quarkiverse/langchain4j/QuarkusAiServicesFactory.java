@@ -11,7 +11,6 @@ import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.model.image.ImageModel;
 import dev.langchain4j.service.AiServiceContext;
 import dev.langchain4j.service.AiServices;
-import dev.langchain4j.service.tool.search.ToolSearchService;
 import dev.langchain4j.service.tool.search.ToolSearchStrategy;
 import dev.langchain4j.spi.services.AiServicesFactory;
 import io.quarkiverse.langchain4j.runtime.AiServicesRecorder;
@@ -63,7 +62,7 @@ public class QuarkusAiServicesFactory implements AiServicesFactory {
 
         @Override
         public AiServices<T> toolSearchStrategy(ToolSearchStrategy toolSearchStrategy) {
-            quarkusAiServiceContext().toolSearchService = new ToolSearchService(toolSearchStrategy);
+            quarkusAiServiceContext().setToolSearchStrategy(toolSearchStrategy);
             return this;
         }
 
@@ -165,7 +164,7 @@ public class QuarkusAiServicesFactory implements AiServicesFactory {
                 executeToolsConcurrently();
             }
 
-            quarkusAiServiceContext().dispatchTokenStreamToolExecution(methodCreateInfos);
+            quarkusAiServiceContext().applyConfiguredToolLimits();
 
             try {
                 return (T) Class.forName(classCreateInfo.implClassName(), true, Thread.currentThread()

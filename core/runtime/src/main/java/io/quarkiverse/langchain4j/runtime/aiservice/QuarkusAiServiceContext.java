@@ -1,7 +1,6 @@
 package io.quarkiverse.langchain4j.runtime.aiservice;
 
 import java.lang.annotation.Annotation;
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
@@ -20,10 +19,10 @@ import dev.langchain4j.service.AiServiceContext;
 import dev.langchain4j.service.tool.ToolProvider;
 import dev.langchain4j.service.tool.ToolService;
 import dev.langchain4j.service.tool.search.ToolSearchService;
+import dev.langchain4j.service.tool.search.ToolSearchStrategy;
 import io.quarkiverse.langchain4j.ModelName;
 import io.quarkiverse.langchain4j.RegisterAiService;
 import io.quarkiverse.langchain4j.runtime.config.AiServiceConfig;
-import io.quarkiverse.langchain4j.runtime.types.TypeUtil;
 import io.quarkiverse.langchain4j.spi.DefaultMemoryIdProvider;
 import io.quarkus.arc.Arc;
 import io.quarkus.arc.InstanceHandle;
@@ -63,6 +62,29 @@ public class QuarkusAiServiceContext extends AiServiceContext {
     public void setMaxToolCallingRoundTrips(int value) {
         this.maxToolCallingRoundTrips = value;
         this.toolService.maxToolCallingRoundTrips(value);
+    }
+
+    /**
+     * The {@link #toolSearchService} narrows the tools sent with the first request of an invocation, and the
+     * {@link ToolService} needs the strategy as well, to add the tools that the model finds to the next requests.
+     */
+    public void setToolSearchStrategy(ToolSearchStrategy toolSearchStrategy) {
+        this.toolSearchService = new ToolSearchService(toolSearchStrategy);
+        this.toolService.toolSearchStrategy(toolSearchStrategy);
+    }
+
+    /**
+     * Uses the configuration for the limits on tool calls that were not set on this AI service. It is called once this
+     * AI service is configured, because the tool loop of LangChain4j reads the limit on round trips from the
+     * {@link ToolService}.
+     */
+    public void applyConfiguredToolLimits() {
+        if (maxToolCallingRoundTrips == null || maxToolCallingRoundTrips <= 0) {
+            toolService.maxToolCallingRoundTrips(AiServiceMethodImplementationSupport.configuredMaxToolCallingRoundTrips());
+        }
+        if (maxToolCallsPerResponse == null || maxToolCallsPerResponse == 0) {
+            maxToolCallsPerResponse = AiServiceMethodImplementationSupport.configuredMaxToolCallsPerResponse();
+        }
     }
 
     /**
@@ -204,35 +226,7 @@ public class QuarkusAiServiceContext extends AiServiceContext {
             // we have verified at build time that this is of type String
             return effectiveStreamingChatModel((String) methodArgs[createInfo.getOverrideChatModelParamPosition().get()]);
         }
-        return unwrappedStreamingChatModel();
-    }
-
-    /**
-     * Makes the upstream LangChain4j {@code AiServiceTokenStream} execute tools on the thread they require when a
-     * {@code TokenStream} method of this AI service has tools that cannot run on an event loop, or when this AI service
-     * has a {@linkplain ToolProvider#isDynamic() dynamic} tool provider, which is re-evaluated after the tools are
-     * executed and may block, or when the tools are executed concurrently, as the wrapper then reports the tool calls
-     * that the model does not report. The upstream
-     * implementation does not pass the method to the model, so the wrapped model is used by every {@code TokenStream}
-     * method of the AI service, while the {@code Multi} methods, implemented in Quarkus, keep using the delegate.
-     */
-    public void dispatchTokenStreamToolExecution(Collection<AiServiceMethodCreateInfo> methodCreateInfos) {
-        if (streamingChatModel == null || streamingChatModel instanceof ToolExecutionDispatchingStreamingChatModel) {
-            return;
-        }
-        List<AiServiceMethodCreateInfo> tokenStreamMethodCreateInfos = new ArrayList<>();
-        boolean switchToWorkerThreadForToolExecution = false;
-        for (AiServiceMethodCreateInfo methodCreateInfo : methodCreateInfos) {
-            if (TypeUtil.isTokenStream(methodCreateInfo.getReturnType())) {
-                tokenStreamMethodCreateInfos.add(methodCreateInfo);
-                switchToWorkerThreadForToolExecution |= methodCreateInfo.isSwitchToWorkerThreadForToolExecution();
-            }
-        }
-        if (switchToWorkerThreadForToolExecution || (!tokenStreamMethodCreateInfos.isEmpty()
-                && (hasDynamicToolProvider() || executeToolsConcurrently))) {
-            streamingChatModel = new ToolExecutionDispatchingStreamingChatModel(streamingChatModel, this,
-                    tokenStreamMethodCreateInfos);
-        }
+        return streamingChatModel;
     }
 
     /**
@@ -247,17 +241,10 @@ public class QuarkusAiServiceContext extends AiServiceContext {
         return false;
     }
 
-    private StreamingChatModel unwrappedStreamingChatModel() {
-        if (streamingChatModel instanceof ToolExecutionDispatchingStreamingChatModel wrapper) {
-            return wrapper.delegate();
-        }
-        return streamingChatModel;
-    }
-
     private StreamingChatModel effectiveStreamingChatModel(String modelName) {
         if (modelName == null) {
             // happens when @ModelName parameter exists but the caller passed null
-            return unwrappedStreamingChatModel();
+            return streamingChatModel;
         }
         InstanceHandle<StreamingChatModel> instance = Arc.container().instance(StreamingChatModel.class,
                 ModelName.Literal.of(modelName));

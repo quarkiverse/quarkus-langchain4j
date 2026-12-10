@@ -287,15 +287,18 @@ public class ExecuteToolsConcurrentlyTest {
 
     @Test
     @ActivateRequestContext
-    void sequentialToolEventsAreFiredAsEachToolCompletes() {
+    void sequentialToolEventsAreFiredAlsoForTheToolThatFailsTheInvocation() {
         Tools.latch = new CountDownLatch(1);
         toolsToCall = List.of("first", "failingImmediately");
         requestData.setValue("propagated");
 
         assertThatThrownBy(() -> sequentialRethrowingAssistant.chat("hello")).isSameAs(Tools.RETHROWN_EXCEPTION);
 
-        // the event of the first tool was fired before the second tool was executed
-        assertThat(eventCollector.toolExecutedEvents).extracting(e -> e.request().name()).containsExactly("first");
+        // the tool loop reports the tools of a round once the round has ended, the one that failed included
+        assertThat(eventCollector.toolExecutedEvents).extracting(e -> e.request().name())
+                .containsExactly("first", "failingImmediately");
+        assertThat(eventCollector.toolExecutedEvents.get(0).isError()).isFalse();
+        assertThat(eventCollector.toolExecutedEvents.get(1).isError()).isTrue();
     }
 
     @Test
@@ -312,14 +315,13 @@ public class ExecuteToolsConcurrentlyTest {
 
     @Test
     @ActivateRequestContext
-    void toolsWithinLimitAreExecutedBeforeLimitIsReported() {
-        Tools.latch = new CountDownLatch(1);
+    void noToolIsExecutedWhenLimitIsExceeded() {
         toolsToCall = List.of("first", "second");
         requestData.setValue("propagated");
 
         assertThatThrownBy(() -> limitedAssistant.chat("hello"))
                 .isInstanceOf(ToolCallsLimitExceededException.class);
-        assertThat(Tools.invocations).hasValue(1);
+        assertThat(Tools.invocations).hasValue(0);
     }
 
     @Test
@@ -368,11 +370,13 @@ public class ExecuteToolsConcurrentlyTest {
 
     @Test
     @ActivateRequestContext
-    void checkedExceptionRethrownByErrorHandlerIsPropagatedAsIs() {
+    void checkedExceptionRethrownByErrorHandlerIsPropagatedAsCause() {
         toolsToCall = List.of("checked", "second");
         requestData.setValue("propagated");
 
-        assertThatThrownBy(() -> rethrowingAssistant.chat("hello")).isSameAs(Tools.CHECKED_EXCEPTION);
+        // the tool loop wraps a checked exception of tools that are executed concurrently
+        assertThatThrownBy(() -> rethrowingAssistant.chat("hello")).isInstanceOf(RuntimeException.class)
+                .hasCause(Tools.CHECKED_EXCEPTION);
     }
 
     @Test

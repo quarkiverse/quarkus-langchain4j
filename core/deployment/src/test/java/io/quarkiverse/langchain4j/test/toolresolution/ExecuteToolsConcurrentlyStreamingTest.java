@@ -240,8 +240,7 @@ public class ExecuteToolsConcurrentlyStreamingTest {
 
     @Test
     @ActivateRequestContext
-    void streamingToolsWithinLimitAreExecutedBeforeLimitIsReported() {
-        Tools.latch = new CountDownLatch(1);
+    void noStreamingToolIsExecutedWhenLimitIsExceeded() {
         toolsToCall = List.of("first", "second");
         requestData.setValue("propagated");
 
@@ -253,7 +252,7 @@ public class ExecuteToolsConcurrentlyStreamingTest {
         });
 
         assertThat(thrown).isInstanceOf(ToolCallsLimitExceededException.class);
-        assertThat(Tools.invocations).hasValue(1);
+        assertThat(Tools.invocations).hasValue(0);
     }
 
     @Test

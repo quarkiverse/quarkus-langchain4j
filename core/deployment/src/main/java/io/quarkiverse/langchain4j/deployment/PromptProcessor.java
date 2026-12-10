@@ -36,11 +36,22 @@ import org.objectweb.asm.tree.analysis.BasicValue;
 import org.objectweb.asm.tree.analysis.Interpreter;
 import org.objectweb.asm.tree.analysis.SimpleVerifier;
 
+import dev.langchain4j.guardrail.config.ToolInputGuardrailsConfig;
 import dev.langchain4j.model.input.structured.StructuredPromptProcessor;
+import dev.langchain4j.model.scoring.DecisionScoringModel;
 import dev.langchain4j.rag.content.injector.DefaultContentInjector;
+import dev.langchain4j.rag.query.router.DecisionModelQueryRouter;
 import dev.langchain4j.rag.query.router.LanguageModelQueryRouter;
 import dev.langchain4j.rag.query.transformer.CompressingQueryTransformer;
 import dev.langchain4j.rag.query.transformer.ExpandingQueryTransformer;
+import dev.langchain4j.service.tool.DecisionModelFilteringToolProvider;
+import dev.langchain4j.service.tool.policy.ToolCallPolicyUtils;
+import dev.langchain4j.service.tool.policy.chat.ChatModelToolCallApprover;
+import dev.langchain4j.service.tool.policy.chat.ChatModelToolCallPolicy;
+import dev.langchain4j.service.tool.policy.decision.DecisionModelToolCallApprover;
+import dev.langchain4j.service.tool.policy.decision.DecisionModelToolCallPolicy;
+import dev.langchain4j.service.tool.search.decision.DecisionModelToolSearchStrategy;
+import dev.langchain4j.service.tool.search.decision.DecisionModelToolSelector;
 import io.quarkiverse.langchain4j.runtime.ResponseSchemaUtil;
 import io.quarkiverse.langchain4j.runtime.StructuredPromptsRecorder;
 import io.quarkiverse.langchain4j.runtime.prompt.Mappable;
@@ -72,10 +83,26 @@ public class PromptProcessor {
 
     @BuildStep
     public void nativeSupport(BuildProducer<RuntimeInitializedClassBuildItem> producer) {
+        // The static initializer of these LangChain4j classes creates a PromptTemplate, or initializes another class of
+        // this list. A PromptTemplate is created with the Qute engine, which is not available when the native image is
+        // built.
         producer.produce(new RuntimeInitializedClassBuildItem(DefaultContentInjector.class.getName()));
         producer.produce(new RuntimeInitializedClassBuildItem(LanguageModelQueryRouter.class.getName()));
         producer.produce(new RuntimeInitializedClassBuildItem(CompressingQueryTransformer.class.getName()));
         producer.produce(new RuntimeInitializedClassBuildItem(ExpandingQueryTransformer.class.getName()));
+        producer.produce(new RuntimeInitializedClassBuildItem(DecisionModelQueryRouter.class.getName()));
+        producer.produce(new RuntimeInitializedClassBuildItem(DecisionScoringModel.class.getName()));
+        producer.produce(new RuntimeInitializedClassBuildItem(ToolInputGuardrailsConfig.class.getName()));
+        producer.produce(new RuntimeInitializedClassBuildItem(DecisionModelToolSelector.class.getName()));
+        producer.produce(new RuntimeInitializedClassBuildItem(DecisionModelToolSearchStrategy.class.getName()));
+        producer.produce(new RuntimeInitializedClassBuildItem(DecisionModelFilteringToolProvider.class.getName()));
+        producer.produce(new RuntimeInitializedClassBuildItem(ToolCallPolicyUtils.class.getName()));
+        // the templates shared by ChatModelToolCallPolicy and ChatModelToolCallApprover, in a class that is not public
+        producer.produce(new RuntimeInitializedClassBuildItem("dev.langchain4j.service.tool.policy.chat.ToolCallReviewer"));
+        producer.produce(new RuntimeInitializedClassBuildItem(ChatModelToolCallPolicy.class.getName()));
+        producer.produce(new RuntimeInitializedClassBuildItem(ChatModelToolCallApprover.class.getName()));
+        producer.produce(new RuntimeInitializedClassBuildItem(DecisionModelToolCallPolicy.class.getName()));
+        producer.produce(new RuntimeInitializedClassBuildItem(DecisionModelToolCallApprover.class.getName()));
     }
 
     @BuildStep

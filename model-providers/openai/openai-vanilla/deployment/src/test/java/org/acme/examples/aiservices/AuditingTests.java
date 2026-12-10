@@ -334,7 +334,9 @@ class AuditingTests {
                         new MessageContent("assistant", null),
                         new MessageContent("function", "6.97070153193991E8")));
 
-        assertThat(auditor.invocationContexts).hasSize(6);
+        // started, request issued, response with the tool call, tool executed, request issued with the tool result,
+        // final response, completed
+        assertThat(auditor.invocationContexts).hasSize(7);
         assertThat(auditor.invocationContexts.stream().collect(Collectors.toSet()))
                 .singleElement()
                 .extracting(
@@ -353,7 +355,8 @@ class AuditingTests {
         assertThat(auditor.result).isEqualTo(Optional.of(EXPECTED_RESPONSE));
         assertThat(auditor.failed).isZero();
         assertThat(auditor.aiServiceStartedCounter.get()).isGreaterThanOrEqualTo(1);
-        assertThat(auditor.aiServiceRequestIssuedCounter.get()).isGreaterThanOrEqualTo(1);
+        // one for each request sent to the model
+        assertThat(auditor.aiServiceRequestIssuedCounter.get()).isEqualTo(2);
         assertThat(auditor.aiServiceCompletedCounter.get()).isGreaterThanOrEqualTo(1);
         assertThat(auditor.aiServiceErrorCounter.get()).isZero();
         assertThat(auditor.aiResponseReceivedCounter.get()).isGreaterThanOrEqualTo(1);

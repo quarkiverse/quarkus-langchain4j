@@ -2,16 +2,12 @@ package io.quarkiverse.langchain4j.runtime.aiservice;
 
 import static dev.langchain4j.agent.tool.ReturnBehavior.IMMEDIATE;
 import static dev.langchain4j.agent.tool.ReturnBehavior.IMMEDIATE_IF_LAST;
-import static dev.langchain4j.internal.Exceptions.runtime;
 import static dev.langchain4j.model.chat.Capability.RESPONSE_FORMAT_JSON_SCHEMA;
 import static dev.langchain4j.model.chat.request.ResponseFormatType.JSON;
-import static dev.langchain4j.model.output.TokenUsage.sum;
 import static dev.langchain4j.service.AiServices.removeToolMessages;
 import static dev.langchain4j.service.AiServices.verifyModerationIfNeeded;
 import static dev.langchain4j.service.IllegalConfigurationException.illegalConfiguration;
 import static io.quarkiverse.langchain4j.runtime.ResponseSchemaUtil.hasResponseSchema;
-import static io.quarkiverse.langchain4j.runtime.aiservice.ChatRequestParametersUtil.effectiveChatRequestParameters;
-import static java.util.Objects.nonNull;
 
 import java.lang.reflect.Array;
 import java.lang.reflect.ParameterizedType;
@@ -31,8 +27,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
@@ -40,10 +35,9 @@ import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.Consumer;
 import java.util.function.Function;
-import java.util.function.Supplier;
 
 import org.eclipse.microprofile.config.Config;
 import org.eclipse.microprofile.config.ConfigProvider;
@@ -53,7 +47,6 @@ import org.eclipse.microprofile.context.ThreadContext;
 import org.jboss.logging.Logger;
 
 import dev.langchain4j.agent.tool.ReturnBehavior;
-import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.data.audio.Audio;
 import dev.langchain4j.data.image.Image;
@@ -65,11 +58,11 @@ import dev.langchain4j.data.message.ImageContent;
 import dev.langchain4j.data.message.PdfFileContent;
 import dev.langchain4j.data.message.SystemMessage;
 import dev.langchain4j.data.message.TextContent;
-import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.data.message.VideoContent;
 import dev.langchain4j.data.pdf.PdfFile;
 import dev.langchain4j.data.video.Video;
+import dev.langchain4j.exception.UnsupportedFeatureException;
 import dev.langchain4j.guardrail.ChatExecutor;
 import dev.langchain4j.guardrail.GuardrailRequestParams;
 import dev.langchain4j.invocation.InvocationContext;
@@ -78,6 +71,7 @@ import dev.langchain4j.invocation.LangChain4jManaged;
 import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.model.ModelProvider;
 import dev.langchain4j.model.chat.ChatModel;
+import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.request.ChatRequestParameters;
 import dev.langchain4j.model.chat.request.DefaultChatRequestParameters;
@@ -92,7 +86,6 @@ import dev.langchain4j.model.input.structured.StructuredPromptProcessor;
 import dev.langchain4j.model.moderation.Moderation;
 import dev.langchain4j.model.output.FinishReason;
 import dev.langchain4j.model.output.Response;
-import dev.langchain4j.model.output.TokenUsage;
 import dev.langchain4j.observability.api.event.AiServiceCompletedEvent;
 import dev.langchain4j.observability.api.event.AiServiceErrorEvent;
 import dev.langchain4j.observability.api.event.AiServiceRequestIssuedEvent;
@@ -106,17 +99,16 @@ import dev.langchain4j.service.AiServiceContext;
 import dev.langchain4j.service.AiServiceTokenStream;
 import dev.langchain4j.service.AiServiceTokenStreamParameters;
 import dev.langchain4j.service.Result;
+import dev.langchain4j.service.TokenStream;
 import dev.langchain4j.service.output.ServiceOutputParser;
-import dev.langchain4j.service.tool.BeforeToolExecution;
-import dev.langchain4j.service.tool.ToolErrorHandlerResult;
 import dev.langchain4j.service.tool.ToolExecution;
-import dev.langchain4j.service.tool.ToolExecutionResult;
 import dev.langchain4j.service.tool.ToolExecutor;
 import dev.langchain4j.service.tool.ToolProvider;
 import dev.langchain4j.service.tool.ToolProviderRequest;
 import dev.langchain4j.service.tool.ToolProviderResult;
+import dev.langchain4j.service.tool.ToolService;
 import dev.langchain4j.service.tool.ToolServiceContext;
-import dev.langchain4j.service.tool.search.ToolSearchService;
+import dev.langchain4j.service.tool.ToolServiceResult;
 import dev.langchain4j.spi.ServiceHelper;
 import io.quarkiverse.langchain4j.AudioUrl;
 import io.quarkiverse.langchain4j.ImageUrl;
@@ -300,13 +292,14 @@ public class AiServiceMethodImplementationSupport {
                 : context.toolService.toolSpecifications();
         Map<String, ToolExecutor> toolExecutors = hasMethodSpecificTools ? methodCreateInfo.getToolExecutors()
                 : context.toolService.toolExecutors();
-        Map<String, ReturnBehavior> toolReturnBehaviors = new HashMap<>();
+        // the dynamic tool providers add to it from the thread that runs the tool loop
+        Map<String, ReturnBehavior> toolReturnBehaviors = new ConcurrentHashMap<>();
 
         toolSpecifications = toolSpecifications != null ? new ArrayList<>(toolSpecifications) : new ArrayList<>();
         toolExecutors = toolExecutors != null ? new HashMap<>(toolExecutors) : new HashMap<>();
         for (ToolProvider toolProvider : context.toolService.toolProviders()) {
             if (toolProvider.isDynamic()) {
-                // evaluated before each LLM call instead, see DynamicToolProviders
+                // evaluated before each LLM call instead, see createToolServiceContext
                 continue;
             }
             ToolProviderRequest request = new QuarkusToolProviderRequest(invocationContext, userMessage,
@@ -318,12 +311,6 @@ public class AiServiceMethodImplementationSupport {
                 toolExecutors.put(specification.name(), result.tools().get(specification));
             }
         }
-        List<ToolProvider> dynamicProviders = context.toolService.toolProviders().stream()
-                .filter(ToolProvider::isDynamic)
-                .toList();
-        DynamicToolProviders dynamicToolProviders = dynamicProviders.isEmpty() ? null
-                : new DynamicToolProviders(dynamicProviders, invocationContext, userMessage,
-                        methodCreateInfo.getMcpClientNames());
 
         // @Skills annotation support — resolve per-method or class-level skills
         List<String> effectiveSkillNames = methodCreateInfo.getSkillNames();
@@ -423,29 +410,14 @@ public class AiServiceMethodImplementationSupport {
             // Upstream supports it
             committableChatMemory.commit(); // for streaming cases, we really have to commit because all alternatives
                                             // are worse
-            if (dynamicToolProviders != null) {
-                // the upstream streaming handler re-evaluates the dynamic providers before the subsequent LLM calls
-                dynamicToolProviders.refresh(messagesToSend, toolSpecifications, toolExecutors, toolReturnBehaviors,
-                        null);
-            }
-            var aiServiceTokenStreamParams = AiServiceTokenStreamParameters.builder()
-                    .messages(messagesToSend)
-                    .toolServiceContext(ToolServiceContext.builder()
-                            .effectiveTools(toolSpecifications)
-                            .availableTools(toolSpecifications)
-                            .toolExecutors(toolExecutors)
-                            .returnBehaviors(toolReturnBehaviors)
-                            .dynamicToolProviders(dynamicToolProviders != null ? dynamicToolProviders.providers() : null)
-                            .build())
-                    .retrievedContents((augmentationResult != null ? augmentationResult.contents() : null))
-                    .context(context)
-                    .invocationContext(invocationContext)
+            var aiServiceTokenStreamParams = tokenStreamParameters(context, invocationContext, messagesToSend,
+                    createToolServiceContext(context, methodCreateInfo, invocationContext, originalUserMessage,
+                            messagesToSend, toolSpecifications, toolExecutors, toolReturnBehaviors, null),
+                    augmentationResult,
+                    new ToolExecutionDispatchingStreamingChatModel(
+                            context.effectiveStreamingChatModel(methodCreateInfo, methodArgs), context, methodCreateInfo,
+                            toolExecutors, null, false, null))
                     .methodKey(methodCreateInfo)
-                    .toolExecutor(context.toolService.executor())
-                    .toolArgumentsErrorHandler((e, c) -> {
-                        throw new RuntimeException(e);
-                    })
-                    .toolExecutionErrorHandler((e, c) -> ToolErrorHandlerResult.text(e.getMessage()))
                     .commonGuardrailParams(
                             GuardrailRequestParams.builder()
                                     .chatMemory(committableChatMemory)
@@ -466,13 +438,26 @@ public class AiServiceMethodImplementationSupport {
             committableChatMemory.commit(); // for streaming cases, we really have to commit because all alternatives
                                             // are worse
             var hasUpstreamGuardrails = methodCreateInfo.getOutputGuardrails().hasGuardrails();
-            Multi<?> stream = new TokenStreamMulti(messagesToSend, toolSpecifications, toolExecutors, toolReturnBehaviors,
-                    dynamicToolProviders,
-                    (augmentationResult != null ? augmentationResult.contents() : null), context, invocationContext, memoryId,
+            List<ToolSpecification> invocationToolSpecifications = toolSpecifications;
+            Map<String, ToolExecutor> invocationToolExecutors = toolExecutors;
+            Multi<?> stream = new TokenStreamMulti(context, invocationContext, methodCreateInfo, methodArgs,
+                    invocationToolExecutors, augmentationResult != null,
                     // the dynamic tool providers are re-evaluated where the tools are executed, and may block
-                    methodCreateInfo.isSwitchToWorkerThreadForToolExecution() || dynamicToolProviders != null,
+                    methodCreateInfo.isSwitchToWorkerThreadForToolExecution() || context.hasDynamicToolProvider(),
                     isRunningOnWorkerThread,
-                    methodCreateInfo, methodArgs);
+                    new TokenStreamMulti.TokenStreamFactory() {
+                        @Override
+                        public TokenStream create(ToolExecutionDispatchingStreamingChatModel streamingChatModel,
+                                AtomicBoolean cancelled) {
+                            // no method key: the output guardrails are applied to the Multi below, not by the stream
+                            return new AiServiceTokenStream(tokenStreamParameters(context, invocationContext,
+                                    messagesToSend,
+                                    createToolServiceContext(context, methodCreateInfo, invocationContext,
+                                            originalUserMessage, messagesToSend, invocationToolSpecifications,
+                                            invocationToolExecutors, toolReturnBehaviors, cancelled),
+                                    actualAugmentationResult, streamingChatModel).build());
+                        }
+                    });
 
             if (hasUpstreamGuardrails) {
                 stream = stream.filter(o -> o instanceof ChatEvent)
@@ -512,38 +497,22 @@ public class AiServiceMethodImplementationSupport {
 
         Future<Moderation> moderationFuture = triggerModerationIfNeeded(context, methodCreateInfo, messagesToSend);
 
-        // adjust() narrows the upfront catalog to the search tools; the full catalog survives in the returned
-        // context so tools the model later finds can be re-added each round (see addFoundTools below).
-        ToolSearchService toolSearchService = context.toolSearchService;
-        ToolServiceContext toolSearchContext = null;
-        if (toolSearchService != null) {
-            toolSearchContext = toolSearchService.adjust(
-                    new ToolServiceContext.Builder()
-                            .effectiveTools(toolSpecifications)
-                            .availableTools(toolSpecifications)
-                            .toolExecutors(toolExecutors)
-                            .build(),
-                    messagesToSend, invocationContext);
-            toolSpecifications = new ArrayList<>(toolSearchContext.effectiveTools());
-            toolExecutors = new HashMap<>(toolSearchContext.toolExecutors());
-        }
-        if (dynamicToolProviders != null) {
-            toolSearchContext = dynamicToolProviders.refresh(messagesToSend, toolSpecifications, toolExecutors,
-                    toolReturnBehaviors, toolSearchContext);
-        }
+        ToolServiceContext toolServiceContext = createToolServiceContext(context, methodCreateInfo, invocationContext,
+                originalUserMessage, messagesToSend, toolSpecifications, toolExecutors, toolReturnBehaviors, null);
 
         log.debug("Attempting to obtain AI response");
 
-        ChatRequest chatRequest = context.chatRequestTransformer
-                .apply(createChatRequest(context, methodCreateInfo, methodArgs, messagesToSend, toolSpecifications),
-                        memoryId);
-        ChatExecutor chatExecutor = ChatExecutor.builder(context.effectiveChatModel(methodCreateInfo, methodArgs))
+        ChatModel chatModel = context.effectiveChatModel(methodCreateInfo, methodArgs);
+        ChatRequest untransformedChatRequest = createChatRequest(methodCreateInfo, messagesToSend, chatModel,
+                toolServiceContext.effectiveTools(), findChatRequestParameters(methodCreateInfo, methodArgs));
+        ChatRequest chatRequest = context.chatRequestTransformer.apply(untransformedChatRequest, memoryId);
+        ChatExecutor chatExecutor = ChatExecutor.builder(chatModel)
                 .chatRequest(chatRequest)
                 .invocationContext(invocationContext)
                 .eventListenerRegistrar(context.eventListenerRegistrar)
                 .build();
 
-        ChatResponse response = chatExecutor.execute();
+        ChatResponse firstResponse = chatExecutor.execute();
 
         log.debug("AI response obtained");
 
@@ -552,204 +521,81 @@ public class AiServiceMethodImplementationSupport {
                 AiServiceResponseReceivedEvent.builder()
                         .invocationContext(invocationContext)
                         .request(chatRequest)
-                        .response(response)
+                        .response(firstResponse)
                         .build());
 
-        TokenUsage tokenUsageAccumulator = response.tokenUsage();
-
         verifyModerationIfNeeded(moderationFuture);
+        ensureToolCallsWithinLimit(context, firstResponse);
 
-        int maxSequentialToolExecutions = context.maxToolCallingRoundTrips != null
-                && context.maxToolCallingRoundTrips > 0
-                        ? context.maxToolCallingRoundTrips
-                        : getMaxSequentialToolExecutions();
-        int executionsLeft = maxSequentialToolExecutions;
-        List<ToolExecution> allToolExecutions = new ArrayList<>();
-        List<ChatResponse> intermediateResponses = new ArrayList<>();
-        while (true) {
-            if (executionsLeft-- == 0) {
-                throw runtime("Something is wrong, exceeded %s sequential tool executions",
-                        maxSequentialToolExecutions);
-            }
+        // The tool loop of LangChain4j executes the tools that the model requests and calls the model with their
+        // results, until the model gives its final response or a tool ends the loop with an immediate return.
+        // It adds the responses of the model and the results of the tools to the chat memory, which is committed below.
+        ToolServiceResult toolServiceResult = context.toolService.executeInferenceAndToolsLoop(context, memoryId,
+                firstResponse,
+                parametersAfterToolExecution(context, chatModel.defaultRequestParameters(),
+                        untransformedChatRequest.parameters()),
+                messagesToSend, committableChatMemory, invocationContext, toolServiceContext,
+                new Function<ChatRequest, ChatResponse>() {
+                    @Override
+                    public ChatResponse apply(ChatRequest request) {
+                        log.debug("Attempting to obtain AI response");
+                        ChatResponse nextResponse = chatModel.chat(request);
+                        log.debug("AI response obtained");
+                        ensureToolCallsWithinLimit(context, nextResponse);
+                        return nextResponse;
+                    }
+                });
 
-            AiMessage aiMessage = response.aiMessage();
-            committableChatMemory.add(aiMessage);
+        if (toolServiceResult.toolApprovalRequest() != null) {
+            // the invocation is suspended, none of the requested tools ran, and there is no response to return
+            throw new UnsupportedFeatureException("The AI service '" + methodCreateInfo.getInterfaceName()
+                    + "' has a tool call policy or a tool that requires approval, which Quarkus does not support yet");
+        }
 
-            if (!aiMessage.hasToolExecutionRequests()) {
-                break;
-            }
-            intermediateResponses.add(response);
-
-            List<ToolExecution> toolExecutions = new ArrayList<>();
-            List<ToolExecutionResultMessage> toolResults = new ArrayList<>();
-            List<ToolExecutionResult> rawToolResults = new ArrayList<>();
-            List<ToolExecutionRequest> toolExecutionRequests = aiMessage.toolExecutionRequests();
-            int maxToolCallsPerResponse;
-            if (context.maxToolCallsPerResponse != null && context.maxToolCallsPerResponse != 0) {
-                maxToolCallsPerResponse = context.maxToolCallsPerResponse;
-            } else {
-                maxToolCallsPerResponse = getMaxToolCallsPerResponse();
-            }
-            if (maxToolCallsPerResponse > 0) {
-                log.debugv("maxToolCallsPerResponse limit set to {0}", maxToolCallsPerResponse);
-            }
-            // When the tools are executed concurrently, all of them are executed before the loop below processes
-            // their results in request order. Otherwise, the loop below executes each tool in turn and processes
-            // its result before moving on to the next tool.
-            List<ToolExecutionResult> concurrentToolExecutionResults = null;
-            if (context.executeToolsConcurrently && toolExecutionRequests.size() > 1) {
-                // Only the tools within the limit are executed; the loop below throws ToolCallsLimitExceededException
-                // once it reaches the limit
-                int toolsToExecute = maxToolCallsPerResponse > 0
-                        ? Math.min(toolExecutionRequests.size(), maxToolCallsPerResponse)
-                        : toolExecutionRequests.size();
-                concurrentToolExecutionResults = executeToolsConcurrently(context, invocationContext, toolExecutors,
-                        toolExecutionRequests.subList(0, toolsToExecute));
-            }
-            int toolCallsCount = 0;
-            List<ReturnBehavior> returnBehaviors = new ArrayList<>(toolExecutionRequests.size());
-            boolean anyToolErrored = false;
-            for (ToolExecutionRequest toolExecutionRequest : toolExecutionRequests) {
-                if (maxToolCallsPerResponse > 0 && toolCallsCount >= maxToolCallsPerResponse) {
-                    throw new ToolCallsLimitExceededException(maxToolCallsPerResponse, toolExecutionRequests.size());
+        if (toolServiceResult.immediateToolReturn()) {
+            if (!TypeUtil.isResult(returnType)) {
+                // Resolve the value first: an unresolvable return type is a configuration error, and the
+                // messages of a failed invocation are not committed, like on every other failure path.
+                // The value comes from the round that ended the loop, also when rounds of other tools preceded it.
+                List<ToolExecution> lastRoundToolExecutions = lastRoundToolExecutions(toolServiceResult);
+                List<ReturnBehavior> returnBehaviors = new ArrayList<>(lastRoundToolExecutions.size());
+                for (ToolExecution toolExecution : lastRoundToolExecutions) {
+                    returnBehaviors.add(
+                            toolReturnBehaviors.getOrDefault(toolExecution.request().name(), ReturnBehavior.TO_LLM));
                 }
-                ToolExecutor toolExecutor = toolExecutors.get(toolExecutionRequest.name());
-                ToolExecutionResult toolExecutionResult;
-                if (concurrentToolExecutionResults != null) {
-                    toolExecutionResult = concurrentToolExecutionResults.get(toolCallsCount);
-                } else {
-                    log.debugv("Attempting to execute tool {0}", toolExecutionRequest);
-                    toolExecutionResult = context.toolService.executeTool(
-                            invocationContext, toolExecutors, toolExecutionRequest, null, null);
-                }
-                toolCallsCount++;
-
-                // New firing
-                context.eventListenerRegistrar.fireEvent(
-                        dev.langchain4j.observability.api.event.ToolExecutedEvent.builder()
-                                .invocationContext(invocationContext)
-                                .request(toolExecutionRequest)
-                                .resultContents(toolExecutionResult.resultContents())
-                                .isError(toolExecutionResult.isError())
-                                .build());
-
-                ToolExecutionResultMessage toolExecutionResultMessage = ToolExecutionResultMessageUtil
-                        .from(toolExecutionRequest, toolExecutionResult);
-
-                ToolExecution toolExecution = ToolExecution.builder()
-                        .request(toolExecutionRequest)
-                        .result(toolExecutionResult)
-                        .invocationContext(invocationContext)
-                        .build();
-                toolExecutions.add(toolExecution);
-                allToolExecutions.add(toolExecution);
-                toolResults.add(toolExecutionResultMessage);
-                rawToolResults.add(toolExecutionResult);
-
-                anyToolErrored = anyToolErrored || toolExecutionResult.isError();
-                if (toolExecutor instanceof QuarkusToolExecutor quarkusExecutor) {
-                    returnBehaviors.add(quarkusExecutor.returnBehavior());
-                } else {
-                    returnBehaviors.add(toolReturnBehaviors.getOrDefault(toolExecutionRequest.name(), ReturnBehavior.TO_LLM));
-                }
-            }
-            for (ToolExecutionResultMessage toolResult : toolResults) {
-                committableChatMemory.add(toolResult);
-            }
-            if (shouldReturnImmediately(anyToolErrored, returnBehaviors)) {
-                if (!TypeUtil.isResult(returnType)) {
-                    // Resolve the value first: an unresolvable return type is a configuration error, and the
-                    // messages of a failed invocation are not committed, like on every other failure path.
-                    Object immediateReturnValue = resolveImmediateReturnValue(returnType, returnBehaviors, toolExecutions,
-                            methodCreateInfo);
-                    // The tool deliberately ended the conversation turn, so this is a success path: persist the
-                    // messages added during the tool loop and report completion, exactly like the Result<T> path below.
-                    committableChatMemory.commit();
-                    context.eventListenerRegistrar.fireEvent(
-                            AiServiceCompletedEvent.builder()
-                                    .invocationContext(invocationContext)
-                                    .result(immediateReturnValue)
-                                    .build());
-                    return immediateReturnValue;
-                }
+                Object immediateReturnValue = resolveImmediateReturnValue(returnType, returnBehaviors,
+                        lastRoundToolExecutions, methodCreateInfo);
+                // The tool deliberately ended the conversation turn, so this is a success path: persist the
+                // messages added during the tool loop and report completion, exactly like the Result<T> path below.
                 committableChatMemory.commit();
-                ChatResponse finalResponse = intermediateResponses.remove(intermediateResponses.size() - 1);
-                var result = Result.builder()
-                        .content(null)
-                        .tokenUsage(tokenUsageAccumulator)
-                        .sources(augmentationResult == null ? null : augmentationResult.contents())
-                        .finishReason(FinishReason.TOOL_EXECUTION)
-                        .toolExecutions(toolExecutions)
-                        .intermediateResponses(intermediateResponses)
-                        .finalResponse(finalResponse)
-                        .build();
-
                 context.eventListenerRegistrar.fireEvent(
                         AiServiceCompletedEvent.builder()
                                 .invocationContext(invocationContext)
-                                .result(result)
+                                .result(immediateReturnValue)
                                 .build());
-
-                return result;
+                return immediateReturnValue;
             }
+            committableChatMemory.commit();
+            var result = Result.builder()
+                    .content(null)
+                    .tokenUsage(toolServiceResult.aggregateTokenUsage())
+                    .sources(augmentationResult == null ? null : augmentationResult.contents())
+                    .finishReason(FinishReason.TOOL_EXECUTION)
+                    .toolExecutions(toolServiceResult.toolExecutions())
+                    .intermediateResponses(toolServiceResult.intermediateResponses())
+                    .finalResponse(toolServiceResult.finalResponse())
+                    .build();
 
-            if (toolSearchService != null) {
-                toolSearchContext = ToolSearchService.addFoundTools(toolSearchContext, rawToolResults);
-                toolSpecifications = new ArrayList<>(toolSearchContext.effectiveTools());
-            }
-            if (dynamicToolProviders != null) {
-                toolSearchContext = dynamicToolProviders.refresh(committableChatMemory.messages(), toolSpecifications,
-                        toolExecutors, toolReturnBehaviors, toolSearchContext);
-            }
-
-            log.debug("Attempting to obtain AI response");
-            ChatModel effectiveChatModel = context.effectiveChatModel(methodCreateInfo, methodArgs);
-            DefaultChatRequestParameters.Builder<?> parametersBuilder = ChatRequestParameters.builder();
-            if (supportsJsonSchema(effectiveChatModel)) {
-                Optional<JsonSchema> jsonSchema = methodCreateInfo.getResponseSchemaInfo().structuredOutputSchema();
-                if (jsonSchema.isPresent()) {
-                    parametersBuilder = constructStructuredResponseParams(toolSpecifications, jsonSchema.get());
-                } else {
-                    parametersBuilder.toolSpecifications(toolSpecifications);
-                }
-            } else {
-                parametersBuilder.toolSpecifications(toolSpecifications);
-            }
-
-            if (nonNull(context.chatModel.defaultRequestParameters())) {
-                var toolChoice = context.chatModel.defaultRequestParameters().toolChoice();
-                if (nonNull(toolChoice) && toolChoice.equals(ToolChoice.REQUIRED)
-                        && !context.allowContinuousForcedToolCalling) {
-                    // This code is needed to avoid a infinite-loop when using the AiService
-                    // in combination with the tool-choice option set to REQUIRED.
-                    // If the tool-choice option is not set to AUTO after calling the tool,
-                    // the model may continuously reselect the same tool in subsequent responses,
-                    // even though the tool has already been invoked.
-                    parametersBuilder.toolChoice(ToolChoice.AUTO);
-                }
-            }
-
-            ChatRequestParameters defaultParams = parametersBuilder.build();
-            Optional<ChatRequestParameters> userParams = findChatRequestParameters(methodCreateInfo, methodArgs);
-            ChatRequestParameters effectiveParams = effectiveChatRequestParameters(defaultParams, userParams);
-
-            ChatRequest request = context.chatRequestTransformer.apply(ChatRequest.builder()
-                    .messages(committableChatMemory.messages())
-                    .parameters(effectiveParams)
-                    .build(), memoryId);
-            response = effectiveChatModel.chat(request);
-            log.debug("AI response obtained");
-
-            // New firing
             context.eventListenerRegistrar.fireEvent(
-                    AiServiceResponseReceivedEvent.builder()
+                    AiServiceCompletedEvent.builder()
                             .invocationContext(invocationContext)
-                            .request(request)
-                            .response(response)
+                            .result(result)
                             .build());
 
-            tokenUsageAccumulator = sum(tokenUsageAccumulator, response.tokenUsage());
+            return result;
         }
+
+        ChatResponse response = toolServiceResult.finalResponse();
 
         // The last response the model produced, i.e. the first one without tool execution requests.
         // Captured before the output guardrails run, because Result#finalResponse() is documented as the
@@ -804,11 +650,11 @@ public class AiServiceMethodImplementationSupport {
             parsedResponse = ResponseAugmenterSupport.invoke(parsedResponse, methodCreateInfo, responseAugmenterParam);
             var result = Result.builder()
                     .content(parsedResponse)
-                    .tokenUsage(tokenUsageAccumulator)
+                    .tokenUsage(toolServiceResult.aggregateTokenUsage())
                     .sources(augmentationResult == null ? null : augmentationResult.contents())
                     .finishReason(response.finishReason())
-                    .toolExecutions(allToolExecutions)
-                    .intermediateResponses(intermediateResponses)
+                    .toolExecutions(toolServiceResult.toolExecutions())
+                    .intermediateResponses(toolServiceResult.intermediateResponses())
                     .finalResponse(finalModelResponse)
                     .build();
 
@@ -834,22 +680,120 @@ public class AiServiceMethodImplementationSupport {
         return augmentedResponse;
     }
 
+    /**
+     * The tools of an invocation, as the tool loop of LangChain4j needs them: the tools to send with the first request,
+     * and what it takes to execute the ones that the model requests, and to find the tools of the next requests.
+     *
+     * @param toolReturnBehaviors the return behaviours of the tools of the tool providers, to which the ones of the other
+     *        tools of the invocation are added
+     * @param cancelled set when the invocation is cancelled, after which its tools are not executed any more, or
+     *        {@code null} if the invocation cannot be cancelled
+     */
+    private static ToolServiceContext createToolServiceContext(QuarkusAiServiceContext context,
+            AiServiceMethodCreateInfo methodCreateInfo, InvocationContext invocationContext, UserMessage userMessage,
+            List<ChatMessage> messages, List<ToolSpecification> toolSpecifications,
+            Map<String, ToolExecutor> toolExecutors, Map<String, ReturnBehavior> toolReturnBehaviors,
+            AtomicBoolean cancelled) {
+        Map<String, ToolExecutor> invocationToolExecutors = cancelled == null ? toolExecutors : new HashMap<>();
+        for (Map.Entry<String, ToolExecutor> toolExecutor : toolExecutors.entrySet()) {
+            if (toolExecutor.getValue() instanceof QuarkusToolExecutor quarkusToolExecutor) {
+                toolReturnBehaviors.put(toolExecutor.getKey(), quarkusToolExecutor.returnBehavior());
+            }
+            if (cancelled != null) {
+                invocationToolExecutors.put(toolExecutor.getKey(),
+                        new CancellableToolExecutor(toolExecutor.getValue(), cancelled));
+            }
+        }
+        List<ToolProvider> dynamicToolProviders = new ArrayList<>();
+        for (ToolProvider toolProvider : context.toolService.toolProviders()) {
+            if (toolProvider.isDynamic()) {
+                dynamicToolProviders.add(new InvocationToolProvider(toolProvider, userMessage,
+                        methodCreateInfo.getMcpClientNames(), toolReturnBehaviors, cancelled));
+            }
+        }
+        ToolServiceContext toolServiceContext = ToolServiceContext.builder()
+                .effectiveTools(toolSpecifications)
+                .availableTools(toolSpecifications)
+                .toolExecutors(invocationToolExecutors)
+                .returnBehaviors(toolReturnBehaviors)
+                .dynamicToolProviders(dynamicToolProviders)
+                .build();
+        if (context.toolSearchService != null) {
+            // only the search tools are sent upfront: the tool loop adds the tools that the model finds with them
+            toolServiceContext = context.toolSearchService.adjust(toolServiceContext, messages, invocationContext);
+        }
+        // the tool loop evaluates the dynamic tool providers again before each of the next requests
+        return ToolService.refreshDynamicProviders(toolServiceContext, messages, invocationContext);
+    }
+
+    /**
+     * What the token streams of the {@code TokenStream} and of the {@code Multi} methods have in common.
+     *
+     * @param streamingChatModel the model of the invocation, which the token stream calls
+     */
+    private static AiServiceTokenStreamParameters.Builder tokenStreamParameters(QuarkusAiServiceContext context,
+            InvocationContext invocationContext, List<ChatMessage> messages, ToolServiceContext toolServiceContext,
+            AugmentationResult augmentationResult, StreamingChatModel streamingChatModel) {
+        return AiServiceTokenStreamParameters.builder()
+                .messages(messages)
+                .toolServiceContext(toolServiceContext)
+                .retrievedContents(augmentationResult != null ? augmentationResult.contents() : null)
+                .context(context)
+                .invocationContext(invocationContext)
+                .streamingChatModel(streamingChatModel)
+                .toolExecutor(context.toolService.executor())
+                // required by the token stream, which executes the tools with the handlers of the tool service
+                .toolArgumentsErrorHandler(context.toolService.argumentsErrorHandler())
+                .toolExecutionErrorHandler(context.toolService.executionErrorHandler());
+    }
+
+    /**
+     * The parameters of the requests that follow a round of tools. The tool loop of LangChain4j takes them from the
+     * first request, and only replaces the tool specifications.
+     */
+    static ChatRequestParameters parametersAfterToolExecution(QuarkusAiServiceContext context,
+            ChatRequestParameters modelDefaultParameters, ChatRequestParameters parameters) {
+        if (modelDefaultParameters != null && modelDefaultParameters.toolChoice() == ToolChoice.REQUIRED
+                && !context.allowContinuousForcedToolCalling) {
+            // This code is needed to avoid a infinite-loop when using the AiService
+            // in combination with the tool-choice option set to REQUIRED.
+            // If the tool-choice option is not set to AUTO after calling the tool,
+            // the model may continuously reselect the same tool in subsequent responses,
+            // even though the tool has already been invoked.
+            return parameters.defaultedBy(ChatRequestParameters.builder().toolChoice(ToolChoice.AUTO).build());
+        }
+        return parameters;
+    }
+
+    /**
+     * @throws ToolCallsLimitExceededException if the response requests more tool calls than the AI service allows in a
+     *         single response, in which case none of them is executed
+     */
+    static void ensureToolCallsWithinLimit(QuarkusAiServiceContext context, ChatResponse response) {
+        Integer limit = context.maxToolCallsPerResponse;
+        if (limit == null || limit <= 0 || !response.aiMessage().hasToolExecutionRequests()) {
+            return;
+        }
+        int toolCalls = response.aiMessage().toolExecutionRequests().size();
+        if (toolCalls > limit) {
+            throw new ToolCallsLimitExceededException(limit, toolCalls);
+        }
+    }
+
+    /**
+     * The tool executions of the round that ended the tool loop with an immediate return. The loop records the
+     * executions of every round, one for each tool execution request and in their order, and its final response is
+     * then the one that requested the tools of the last round.
+     */
+    private static List<ToolExecution> lastRoundToolExecutions(ToolServiceResult toolServiceResult) {
+        List<ToolExecution> toolExecutions = toolServiceResult.toolExecutions();
+        int lastRoundSize = toolServiceResult.finalResponse().aiMessage().toolExecutionRequests().size();
+        return toolExecutions.subList(toolExecutions.size() - lastRoundSize, toolExecutions.size());
+    }
+
     private static boolean resolvesToType(Object o, Type returnType) {
         return o != null && returnType instanceof Class
                 && ((Class) returnType).isAssignableFrom(o.getClass());
-    }
-
-    public static boolean shouldReturnImmediately(boolean anyToolErrored, List<ReturnBehavior> returnBehaviors) {
-        if (anyToolErrored) {
-            return false; // if any tool call failed, LLM should receive an error so that it can attempt to fix it
-        }
-        if (returnBehaviors.isEmpty()) {
-            return false;
-        }
-        if (returnBehaviors.get(returnBehaviors.size() - 1) == IMMEDIATE_IF_LAST) {
-            return true;
-        }
-        return returnBehaviors.stream().allMatch(rb -> rb == IMMEDIATE || rb == IMMEDIATE_IF_LAST);
     }
 
     /**
@@ -973,16 +917,6 @@ public class AiServiceMethodImplementationSupport {
                 .messages(messagesToSend)
                 .parameters(effectiveParams)
                 .build();
-    }
-
-    static ChatRequest createChatRequest(QuarkusAiServiceContext context,
-            AiServiceMethodCreateInfo methodCreateInfo, Object[] methodArgs,
-            List<ChatMessage> messagesToSend, List<ToolSpecification> toolSpecifications) {
-
-        return createChatRequest(methodCreateInfo, messagesToSend,
-                context.effectiveChatModel(methodCreateInfo, methodArgs),
-                toolSpecifications,
-                findChatRequestParameters(methodCreateInfo, methodArgs));
     }
 
     private static Object doImplementGenerateImage(AiServiceMethodCreateInfo methodCreateInfo,
@@ -1512,7 +1446,7 @@ public class AiServiceMethodImplementationSupport {
         return sb.toString();
     }
 
-    private static int getMaxSequentialToolExecutions() {
+    static int configuredMaxToolCallingRoundTrips() {
         Config config = ConfigProvider.getConfig();
         Optional<Integer> roundTrips = explicitlyConfigured(config,
                 "quarkus.langchain4j.ai-service.max-tool-calling-round-trips");
@@ -1540,7 +1474,7 @@ public class AiServiceMethodImplementationSupport {
         return config.getOptionalValue(name, Integer.class);
     }
 
-    private static int getMaxToolCallsPerResponse() {
+    static int configuredMaxToolCallsPerResponse() {
         return ConfigProvider.getConfig()
                 .getOptionalValue("quarkus.langchain4j.ai-service.max-tool-calls-per-response", Integer.class)
                 .orElse(DEFAULT_MAX_TOOL_CALLS_PER_RESPONSE);
@@ -1550,58 +1484,6 @@ public class AiServiceMethodImplementationSupport {
         return ConfigProvider.getConfig()
                 .getOptionalValue("quarkus.langchain4j.ai-service.execute-tools-concurrently", Boolean.class)
                 .orElse(DEFAULT_EXECUTE_TOOLS_CONCURRENTLY);
-    }
-
-    /**
-     * Executes the requested tools concurrently. The results are returned in request order.
-     */
-    private static List<ToolExecutionResult> executeToolsConcurrently(QuarkusAiServiceContext context,
-            InvocationContext invocationContext, Map<String, ToolExecutor> toolExecutors,
-            List<ToolExecutionRequest> toolExecutionRequests) {
-        return executeToolsConcurrently(context, invocationContext, toolExecutors, toolExecutionRequests, null, null);
-    }
-
-    static List<ToolExecutionResult> executeToolsConcurrently(QuarkusAiServiceContext context,
-            InvocationContext invocationContext, Map<String, ToolExecutor> toolExecutors,
-            List<ToolExecutionRequest> toolExecutionRequests, Consumer<BeforeToolExecution> beforeToolExecution,
-            Consumer<ToolExecution> afterToolExecution) {
-        Executor executor = context.toolService.effectiveToolExecutor();
-        List<CompletableFuture<ToolExecutionResult>> futures = new ArrayList<>(toolExecutionRequests.size());
-        for (ToolExecutionRequest toolExecutionRequest : toolExecutionRequests) {
-            log.debugv("Attempting to execute tool {0} concurrently", toolExecutionRequest);
-            futures.add(CompletableFuture.supplyAsync(new Supplier<>() {
-                @Override
-                public ToolExecutionResult get() {
-                    return context.toolService.executeTool(invocationContext, toolExecutors, toolExecutionRequest,
-                            beforeToolExecution, afterToolExecution);
-                }
-            }, executor));
-        }
-        // The results are awaited in request order and the first failure is rethrown.
-        // All the tools are awaited before the failure is rethrown (like ToolService#combineToolResultsCollectingErrors
-        // of LangChain4j, not its blocking loop), because the tools share the request context of the caller,
-        // which is destroyed once the call returns
-        // TODO: replace with structured concurrency (StructuredTaskScope) once the minimum JDK supports it
-        List<ToolExecutionResult> results = new ArrayList<>(futures.size());
-        Throwable failure = null;
-        for (CompletableFuture<ToolExecutionResult> future : futures) {
-            try {
-                results.add(future.join());
-            } catch (CompletionException e) {
-                if (failure == null) {
-                    failure = e.getCause();
-                }
-            }
-        }
-        if (failure != null) {
-            // rethrown as is, so that callers see the same exception as when the tools are executed sequentially
-            sneakyThrow(failure);
-        }
-        return results;
-    }
-
-    private static <E extends Throwable> void sneakyThrow(Throwable e) throws E {
-        throw (E) e;
     }
 
     private static Executor createExecutor() {

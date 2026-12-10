@@ -23,7 +23,6 @@ import dev.langchain4j.rag.RetrievalAugmentor;
 import dev.langchain4j.service.tool.ToolArgumentsErrorHandler;
 import dev.langchain4j.service.tool.ToolExecutionErrorHandler;
 import dev.langchain4j.service.tool.ToolProvider;
-import dev.langchain4j.service.tool.search.ToolSearchService;
 import dev.langchain4j.service.tool.search.ToolSearchStrategy;
 import io.quarkiverse.langchain4j.DefaultToolExecutionErrorHandler;
 import io.quarkiverse.langchain4j.ModelName;
@@ -289,7 +288,7 @@ public class AiServicesRecorder {
                             toolSearchStrategy = supplier.get();
                         }
                         if (toolSearchStrategy != null) {
-                            aiServiceContext.toolSearchService = new ToolSearchService(toolSearchStrategy);
+                            aiServiceContext.setToolSearchStrategy(toolSearchStrategy);
                         }
                     }
 
@@ -421,8 +420,7 @@ public class AiServicesRecorder {
                         aiServiceContext.classLevelSkillNames = info.skillNames();
                     }
 
-                    aiServiceContext.dispatchTokenStreamToolExecution(
-                            metadata.get(info.serviceClassName()).methodMap().values());
+                    aiServiceContext.applyConfiguredToolLimits();
 
                     return aiServiceContext;
                 } catch (ClassNotFoundException e) {
