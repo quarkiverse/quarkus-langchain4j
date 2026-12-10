@@ -9,6 +9,7 @@ import static dev.langchain4j.model.openai.internal.OpenAiUtils.toFunctions;
 import static dev.langchain4j.model.openai.internal.OpenAiUtils.toOpenAiMessages;
 import static dev.langchain4j.model.openai.internal.OpenAiUtils.toTools;
 import static dev.langchain4j.model.openai.internal.OpenAiUtils.tokenUsageFrom;
+import static io.quarkiverse.langchain4j.azure.openai.ChatRequestParametersUtil.getReasoningEffort;
 import static java.time.Duration.ofSeconds;
 
 import java.net.Proxy;
@@ -27,6 +28,7 @@ import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.request.ChatRequestParameters;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.chat.response.ChatResponseMetadata;
+import dev.langchain4j.model.openai.OpenAiChatRequestParameters;
 import dev.langchain4j.model.openai.internal.OpenAiClient;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionRequest;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionResponse;
@@ -136,11 +138,12 @@ public class AzureOpenAiChatModel implements ChatModel {
                 : ResponseFormat.builder()
                         .type(ResponseFormatType.valueOf(responseFormat.toUpperCase(Locale.ROOT)))
                         .build();
-        this.defaultRequestParameters = ChatRequestParameters.builder()
+        this.defaultRequestParameters = OpenAiChatRequestParameters.builder()
                 .modelName(modelName)
                 .temperature(temperature)
                 .topP(topP)
                 .maxOutputTokens(maxTokens)
+                .reasoningEffort(reasoningEffort)
                 .presencePenalty(presencePenalty)
                 .frequencyPenalty(frequencyPenalty)
                 .build();
@@ -182,7 +185,7 @@ public class AzureOpenAiChatModel implements ChatModel {
                 .seed(seed)
                 .topP(getOrDefault(parameters.topP(), topP))
                 .maxTokens(getOrDefault(parameters.maxOutputTokens(), maxTokens))
-                .reasoningEffort(reasoningEffort)
+                .reasoningEffort(getReasoningEffort(parameters, reasoningEffort))
                 .presencePenalty(getOrDefault(parameters.presencePenalty(), presencePenalty))
                 .frequencyPenalty(getOrDefault(parameters.frequencyPenalty(), frequencyPenalty))
                 .responseFormat(responseFormat);
