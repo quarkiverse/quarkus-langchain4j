@@ -6,6 +6,7 @@ import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
 import static dev.langchain4j.model.openai.internal.OpenAiUtils.toFunctions;
 import static dev.langchain4j.model.openai.internal.OpenAiUtils.toOpenAiMessages;
 import static dev.langchain4j.model.openai.internal.OpenAiUtils.toTools;
+import static io.quarkiverse.langchain4j.azure.openai.ChatRequestParametersUtil.getReasoningEffort;
 import static io.quarkiverse.langchain4j.azure.openai.Consts.DEFAULT_USER_AGENT;
 import static java.time.Duration.ofSeconds;
 
@@ -25,6 +26,7 @@ import dev.langchain4j.model.chat.listener.ChatModelListener;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.request.ChatRequestParameters;
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
+import dev.langchain4j.model.openai.OpenAiChatRequestParameters;
 import dev.langchain4j.model.openai.OpenAiStreamingResponseBuilder;
 import dev.langchain4j.model.openai.internal.OpenAiClient;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionChoice;
@@ -128,11 +130,12 @@ public class AzureOpenAiStreamingChatModel implements StreamingChatModel {
                 : ResponseFormat.builder()
                         .type(ResponseFormatType.valueOf(responseFormat.toUpperCase(Locale.ROOT)))
                         .build();
-        this.defaultRequestParameters = ChatRequestParameters.builder()
+        this.defaultRequestParameters = OpenAiChatRequestParameters.builder()
                 .modelName(modelName)
                 .temperature(temperature)
                 .topP(topP)
                 .maxOutputTokens(maxTokens)
+                .reasoningEffort(reasoningEffort)
                 .presencePenalty(presencePenalty)
                 .frequencyPenalty(frequencyPenalty)
                 .build();
@@ -184,7 +187,7 @@ public class AzureOpenAiStreamingChatModel implements StreamingChatModel {
                 .temperature(getOrDefault(parameters.temperature(), temperature))
                 .topP(getOrDefault(parameters.topP(), topP))
                 .maxTokens(getOrDefault(parameters.maxOutputTokens(), maxTokens))
-                .reasoningEffort(reasoningEffort)
+                .reasoningEffort(getReasoningEffort(parameters, reasoningEffort))
                 .presencePenalty(getOrDefault(parameters.presencePenalty(), presencePenalty))
                 .frequencyPenalty(getOrDefault(parameters.frequencyPenalty(), frequencyPenalty))
                 .responseFormat(responseFormat);
