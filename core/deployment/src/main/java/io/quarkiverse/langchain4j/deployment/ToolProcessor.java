@@ -281,18 +281,20 @@ public class ToolProcessor {
                 if (classInfo.isInterface()) {
                     if (preventToolValidationError.test(classInfo)) {
                         // we allow tools on method of these interfaces because we know they will be beans
-                    } else if (Modifier.isAbstract(methodInfo.flags())) {
-                        // abstract interface methods cannot be tools
+                    } else if (Modifier.isAbstract(methodInfo.flags()) && !hasConcreteImplementation(classInfo, index)) {
+                        // an abstract interface method is only a tool when some concrete class implements the interface:
+                        // the tool is then propagated to the implementations (see propagateInheritedTools)
                         causeValidationError = true;
                     }
                     // default and static interface methods are valid tools
-                } else if (Modifier.isAbstract(classInfo.flags())) {
+                } else if (Modifier.isAbstract(classInfo.flags()) && !hasConcreteImplementation(classInfo, index)) {
+                    // the same for the methods of an abstract class
                     causeValidationError = true;
                 }
                 if (causeValidationError) {
                     validationErrors.produce(
                             new ValidationPhaseBuildItem.ValidationErrorBuildItem(new IllegalStateException(
-                                    "@Tool is only supported on non-abstract classes, all other usages are ignored. Offending method is '"
+                                    "@Tool is only supported on non-abstract classes or on abstract classes and interfaces that have a concrete implementation, all other usages are ignored. Offending method is '"
                                             + methodInfo.declaringClass().name().toString() + "#" + methodInfo.name() + "'")));
                     continue;
                 }
@@ -544,8 +546,11 @@ public class ToolProcessor {
                 String childKey = child.name().toString();
 
                 for (MethodInfo parentMethod : entry.getValue()) {
+                    // like LangChain4j (Utils#getAnnotatedMethod), an override that does not repeat @Tool keeps the parent's tool:
+                    // the parent's invoker dispatches to the override. Only an override that is itself a tool replaces it,
+                    // because that override is registered on its own class
                     if (!Modifier.isStatic(parentMethod.flags())
-                            && isMethodOverriddenInHierarchy(child, parentName, parentMethod, index)) {
+                            && isOverriddenByToolMethodInHierarchy(child, parentName, parentMethod, index)) {
                         continue;
                     }
 
@@ -559,17 +564,31 @@ public class ToolProcessor {
         }
     }
 
-    private static boolean isMethodOverriddenInHierarchy(ClassInfo subclass, DotName parentClassName,
+    private static boolean isOverriddenByToolMethodInHierarchy(ClassInfo subclass, DotName parentClassName,
             MethodInfo parentMethod, IndexView index) {
         ClassInfo current = subclass;
         while (current != null && !current.name().equals(parentClassName)) {
             MethodInfo override = current.method(parentMethod.name(),
                     parentMethod.parameterTypes().toArray(new Type[0]));
-            if (override != null) {
+            if (override != null && override.hasDeclaredAnnotation(TOOL)) {
                 return true;
             }
             DotName superName = current.superName();
             current = superName != null ? index.getClassByName(superName) : null;
+        }
+        return false;
+    }
+
+    /**
+     * Whether some non-abstract class of the index implements the given interface or extends the given abstract class.
+     */
+    private static boolean hasConcreteImplementation(ClassInfo classInfo, IndexView index) {
+        Collection<ClassInfo> candidates = classInfo.isInterface() ? index.getAllKnownImplementors(classInfo.name())
+                : index.getAllKnownSubclasses(classInfo.name());
+        for (ClassInfo candidate : candidates) {
+            if (!candidate.isInterface() && !Modifier.isAbstract(candidate.flags())) {
+                return true;
+            }
         }
         return false;
     }
