@@ -49,6 +49,7 @@ public final class DeclarativeAiServiceBuildItem extends MultiBuildItem {
     private final DotName chatMemoryFlushStrategySupplierClassDotName;
     private final List<String> skillNames;
     private final boolean hasMethodLevelSkills;
+    private final boolean recordChatHistory;
 
     public DeclarativeAiServiceBuildItem(
             ClassInfo serviceClassInfo,
@@ -83,7 +84,8 @@ public final class DeclarativeAiServiceBuildItem extends MultiBuildItem {
             boolean storeRetrievedContentInChatMemory,
             DotName chatMemoryFlushStrategySupplierClassDotName,
             List<String> skillNames,
-            boolean hasMethodLevelSkills) {
+            boolean hasMethodLevelSkills,
+            boolean recordChatHistory) {
         this.serviceClassInfo = serviceClassInfo;
         this.chatLanguageModelSupplierClassDotName = chatLanguageModelSupplierClassDotName;
         this.streamingChatLanguageModelSupplierClassDotName = streamingChatLanguageModelSupplierClassDotName;
@@ -118,6 +120,7 @@ public final class DeclarativeAiServiceBuildItem extends MultiBuildItem {
         this.chatMemoryFlushStrategySupplierClassDotName = chatMemoryFlushStrategySupplierClassDotName;
         this.skillNames = skillNames;
         this.hasMethodLevelSkills = hasMethodLevelSkills;
+        this.recordChatHistory = recordChatHistory;
     }
 
     public ClassInfo getServiceClassInfo() {
@@ -289,4 +292,7 @@ public final class DeclarativeAiServiceBuildItem extends MultiBuildItem {
         return hasMethodLevelSkills;
     }
 
+    public boolean isRecordChatHistory() {
+        return recordChatHistory;
+    }
 }

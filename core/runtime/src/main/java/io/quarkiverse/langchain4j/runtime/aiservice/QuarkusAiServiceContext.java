@@ -20,6 +20,7 @@ import dev.langchain4j.service.AiServiceContext;
 import dev.langchain4j.service.tool.ToolProvider;
 import dev.langchain4j.service.tool.ToolService;
 import dev.langchain4j.service.tool.search.ToolSearchService;
+import io.quarkiverse.langchain4j.ChatHistoryStore;
 import io.quarkiverse.langchain4j.ModelName;
 import io.quarkiverse.langchain4j.RegisterAiService;
 import io.quarkiverse.langchain4j.runtime.config.AiServiceConfig;
@@ -46,6 +47,7 @@ public class QuarkusAiServiceContext extends AiServiceContext {
     public List<String> classLevelSkillNames;
 
     private boolean hasChatMemoryProvider;
+    public ChatHistoryStore chatHistoryStore;
 
     // needed by Arc
     public QuarkusAiServiceContext() {

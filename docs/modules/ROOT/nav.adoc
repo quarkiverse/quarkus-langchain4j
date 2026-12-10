@@ -42,6 +42,7 @@
 *** xref:memory-store-infinispan.adoc[Infinispan Chat Memory Store]
 *** xref:memory-store-mongodb.adoc[MongoDB Chat Memory Store]
 *** xref:memory-store-redis.adoc[Redis Chat Memory Store]
+** xref:chat-history-recording.adoc[Chat History Recording]
 ** xref:response-augmenter.adoc[Response Augmenter]
 ** xref:chat-scopes.adoc[Chat Scopes Framework]
 ** xref:context-compaction.adoc[Context Compaction]

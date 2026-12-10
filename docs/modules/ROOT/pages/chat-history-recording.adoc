@@ -1,0 +1,148 @@
+= Chat History Recording
+:extensions: io.quarkiverse.langchain4j:quarkus-langchain4j-core
+
+include::./includes/attributes.adoc[]
+include::./includes/customization.adoc[]
+
+Quarkus LangChain4j can persist the user/agent exchange of every AI service invocation to a sink of your choice (a database, a log, a remote API) without coupling the recording logic to the AI service itself.
+
+The integration is built around two pieces:
+
+* `@RecordChatHistory`: a marker annotation placed on an AI service to opt in.
+* `ChatHistoryStore`: an SPI that you implement as a CDI bean. The runtime calls it at each step of the conversation turn.
+
+NOTE: This records the exchange between the user and the agent. To audit every model round-trip, tool call and token count, observe the xref:observability.adoc[AI service events] instead, in particular `AiServiceInvocationSummaryEvent`, which carries all the events of an invocation.
+
+== Enabling Recording
+
+=== Per service
+
+Annotate the AI service with `@RecordChatHistory`:
+
+[source,java]
+----
+import io.quarkiverse.langchain4j.RecordChatHistory;
+import io.quarkiverse.langchain4j.RegisterAiService;
+
+@RecordChatHistory
+@RegisterAiService
+public interface SupportAgent {
+    String chat(@MemoryId String conversationId, @UserMessage String message);
+}
+----
+
+When `@RecordChatHistory` is present, a `ChatHistoryStore` CDI bean is required at deployment time. If no implementation is found, the deployment fails.
+
+=== Globally
+
+To record every AI service in the application, set the build-time property:
+
+[source,properties]
+----
+quarkus.langchain4j.chat-history-enabled=true
+----
+
+With this flag, a `ChatHistoryStore` bean is required even if no `@RecordChatHistory` annotation is present.
+
+== Implementing the Store
+
+Implement `ChatHistoryStore` as an `@ApplicationScoped` bean:
+
+[source,java]
+----
+import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.invocation.InvocationContext;
+import io.quarkiverse.langchain4j.ChatHistoryStore;
+import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.inject.Inject;
+
+@ApplicationScoped
+public class JpaChatHistoryStore implements ChatHistoryStore {
+
+    @Inject ConversationRepository repository;
+
+    @Override
+    public void onUserMessage(InvocationContext context, UserMessage userMessage) {
+        repository.append(context.chatMemoryId(), Role.USER, userMessage.singleText());
+    }
+
+    @Override
+    public void onAgentMessage(InvocationContext context, String agentMessage) {
+        repository.append(context.chatMemoryId(), Role.AGENT, agentMessage);
+    }
+}
+----
+
+This is enough to record every turn for synchronous and streaming responses. The remaining callbacks are optional `default` methods.
+
+== The Invocation Context
+
+Every callback receives the LangChain4j `InvocationContext` of the turn, the same object carried by the observability events. It exposes:
+
+* `chatMemoryId()`: the resolved `@MemoryId` value, or the default memory id;
+* `invocationId()`: identical for every callback of the same turn, to correlate them;
+* `interfaceName()` and `methodName()`: the AI service method;
+* `invocationParameters()`: the per-request data the caller passed in.
+
+To hand the store request data such as a user id or a bearer token, declare an `InvocationParameters` parameter on the AI service method. It is not sent to the model.
+
+[source,java]
+----
+@RecordChatHistory
+@RegisterAiService
+public interface SupportAgent {
+    String chat(@UserMessage String message, InvocationParameters parameters);
+}
+
+agent.chat("Hello", InvocationParameters.from(Map.of("userId", userId)));
+----
+
+[source,java]
+----
+@Override
+public void onUserMessage(InvocationContext context, UserMessage userMessage) {
+    String userId = context.invocationParameters().get("userId");
+    repository.append(userId, context.chatMemoryId(), userMessage.singleText());
+}
+----
+
+== Lifecycle and Callbacks
+
+[cols="2,3,1"]
+|===
+|Callback |When it fires |Required
+
+|`onUserMessage(context, userMessage)` |Before the model is called, with the full user message, including multimodal content. |yes
+|`onAgentPartial(context, chunk)` |For each text chunk of a streaming response. Not called for synchronous responses. |no
+|`onAgentEvent(context, event)` |For every event of a `Multi<ChatEvent>` response, including tool calls and tool results. Not called for the other return types. |no
+|`onAgentMessage(context, agentMessage)` |When the agent response is fully available, once at the end for streaming. |yes
+|`onCompleted(context)` |When the turn completes successfully. |no
+|`onCancelled(context, partial)` |When a streaming response is cancelled by the subscriber. `partial` is the text accumulated so far. |no
+|`onError(context, error, partial)` |When the turn fails after `onUserMessage`, for synchronous and streaming methods alike. `partial` is the text produced before the failure. |no
+|===
+
+A turn that recorded a user message ends with exactly one terminal callback: `onCompleted`, `onCancelled` or `onError`. For synchronous methods the turn completes only after the output is parsed into the return type, so an unparsable response is reported through `onError`.
+
+A fault tolerance retry (`@Retry`) invokes the method again, so every attempt is a turn of its own with its own `invocationId`: a store sees `onUserMessage` followed by `onError` for each failed attempt, and the last attempt ends as usual.
+
+The recorded agent message is the final model response after the output guardrails and before any `@ResponseAugmenter`, for synchronous and streaming methods alike.
+
+When a tool with an immediate return behavior ends the turn, there is no final model response: `onAgentMessage` is not called and only `onCompleted` fires. The tool results are available through `Result#toolExecutions()` or, for `Multi<ChatEvent>`, `onAgentEvent`.
+
+The runtime catches any exception thrown by store methods, checked or not, and logs a warning: a failing store never breaks the conversation.
+
+== Streaming Responses
+
+The store is wired to `Multi<String>`, `Multi<ChatEvent>` and `TokenStream` the same way as to synchronous methods. Partial chunks are always buffered internally and the full text is delivered through `onAgentMessage` at the end, so override `onAgentPartial` only to forward each chunk as it is produced. For `TokenStream` the text is the final model response. For `Multi`, it is the text streamed to the subscriber, which includes any text the model streamed before calling a tool.
+
+For `TokenStream`, the recording is registered when `start()` is called, whether or not you register `onCompleteResponse`. As with any `TokenStream`, you must still call exactly one of `onError` or `ignoreErrors`.
+
+== Threads and Identity
+
+Callbacks may run on a worker or Mutiny thread, where the CDI request scope and the security identity of the caller may not be active. This is also the case for synchronous callbacks when a `Multi` method is called from the event loop. Read what the store needs from `InvocationContext#invocationParameters()`, which the caller fills on its own thread, instead of injecting request-scoped beans such as `SecurityIdentity`.
+
+== Limitations
+
+* **Resumption is not supported.** The store records messages but cannot replay an in-flight streaming response to a new subscriber.
+* **Only the model-facing exchange is recorded.** Files or data with no LangChain4j `Content` type never reach the AI service, so they cannot be recorded here. An application that needs them records them in its own layer, using the same `invocationId` or memory id to correlate.
+* **Programmatic AI services are not covered.** Only declarative AI services (`@RegisterAiService`) participate. Services built through the LangChain4j `AiServices` builder and the agents of the agentic module are not.

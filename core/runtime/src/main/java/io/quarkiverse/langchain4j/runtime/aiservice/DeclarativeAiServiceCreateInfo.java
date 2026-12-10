@@ -42,5 +42,6 @@ public record DeclarativeAiServiceCreateInfo(
         boolean storeRetrievedContentInChatMemory,
         String defaultMemoryIdProviderClassName,
         List<String> skillNames,
-        boolean registerInvocationSummaryListener) {
+        boolean registerInvocationSummaryListener,
+        boolean recordChatHistory) {
 }
