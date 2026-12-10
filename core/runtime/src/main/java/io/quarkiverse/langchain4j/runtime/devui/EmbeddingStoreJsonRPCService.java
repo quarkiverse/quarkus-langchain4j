@@ -1,6 +1,8 @@
 package io.quarkiverse.langchain4j.runtime.devui;
 
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 import jakarta.enterprise.inject.Default;
@@ -13,6 +15,8 @@ import dev.langchain4j.model.embedding.EmbeddingModel;
 import dev.langchain4j.store.embedding.EmbeddingMatch;
 import dev.langchain4j.store.embedding.EmbeddingSearchRequest;
 import dev.langchain4j.store.embedding.EmbeddingStore;
+import dev.langchain4j.store.embedding.filter.Filter;
+import dev.langchain4j.store.embedding.filter.MetadataFilterBuilder;
 import io.quarkus.arc.All;
 import io.quarkus.arc.Arc;
 import io.quarkus.arc.InstanceHandle;
@@ -96,13 +100,18 @@ public class EmbeddingStoreJsonRPCService {
 
     // FIXME: the limit argument can be changed to int after https://github.com/quarkusio/quarkus/issues/37481 is fixed
     // LangChain4jDevUIJsonRpcTest will need to be adjusted accordingly
-    public JsonArray findRelevant(String text, String limit) {
+    public JsonArray findRelevant(String text, String limit, String metadataFilter) {
         verifyEmbeddingModelAndStore();
         int limitInt = Integer.parseInt(limit);
+        Filter filter = parseMetadataFilter(metadataFilter);
         JsonArray result = new JsonArray();
-        var request = EmbeddingSearchRequest.builder().queryEmbedding(embeddingModel.embed(text).content()).maxResults(limitInt)
-                .build();
-        for (EmbeddingMatch<TextSegment> match : embeddingStore.search(request).matches()) {
+        EmbeddingSearchRequest.EmbeddingSearchRequestBuilder requestBuilder = EmbeddingSearchRequest.builder()
+                .queryEmbedding(embeddingModel.embed(text).content())
+                .maxResults(limitInt);
+        if (filter != null) {
+            requestBuilder.filter(filter);
+        }
+        for (EmbeddingMatch<TextSegment> match : embeddingStore.search(requestBuilder.build()).matches()) {
             JsonObject matchJson = new JsonObject();
             matchJson.put("embeddingId", match.embeddingId());
             matchJson.put("score", match.score());
@@ -120,6 +129,38 @@ public class EmbeddingStoreJsonRPCService {
             result.add(matchJson);
         }
         return result;
+    }
+
+    /**
+     * Builds a filter that requires every {@code key=value} pair to be equal to the metadata of an embedding.
+     * Unlike the metadata of a new embedding, a malformed or repeated entry is rejected, because ignoring it
+     * would silently return results that the filter was meant to exclude.
+     *
+     * @return the filter, or {@code null} when no pair was given
+     */
+    private static Filter parseMetadataFilter(String metadataFilter) {
+        if (metadataFilter == null) {
+            return null;
+        }
+        Filter filter = null;
+        Set<String> keys = new HashSet<>();
+        for (String entry : COMMA_OR_NEWLINE.split(metadataFilter)) {
+            if (entry.isBlank()) {
+                continue;
+            }
+            String[] keyValue = entry.split("=", -1);
+            String key = keyValue.length == 2 ? keyValue[0].trim() : "";
+            String value = keyValue.length == 2 ? keyValue[1].trim() : "";
+            if (key.isEmpty() || value.isEmpty()) {
+                throw new IllegalArgumentException("Invalid metadata filter entry '" + entry.trim() + "', expected key=value");
+            }
+            if (!keys.add(key)) {
+                throw new IllegalArgumentException("The metadata filter key '" + key + "' is repeated");
+            }
+            Filter condition = MetadataFilterBuilder.metadataKey(key).isEqualTo(value);
+            filter = filter == null ? condition : filter.and(condition);
+        }
+        return filter;
     }
 
     private void verifyEmbeddingModelAndStore() {
