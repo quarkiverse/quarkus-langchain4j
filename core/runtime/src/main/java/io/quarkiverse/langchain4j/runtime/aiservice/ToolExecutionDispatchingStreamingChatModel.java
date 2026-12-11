@@ -55,8 +55,10 @@ import io.vertx.core.Vertx;
  * that are not known in advance, such as the ones of a dynamic {@code ToolProvider}.
  * A response is never handled on the event loop when the AI service has a dynamic {@code ToolProvider}, as it is
  * re-evaluated after the tools are executed, nor when the chat memory may block, as it is read and written after the
- * tools are executed. When the tools are executed concurrently, the response is handed to a virtual thread, unless
- * they are disabled, whatever the execution model of the tools, as it then only waits for them.
+ * tools are executed, nor when a tool of the invocation has a compensating action, as these actions may block and run
+ * on the thread that executed the tool whose failure they follow. When the tools are executed concurrently, the
+ * response is handed to a virtual thread, unless they are disabled, whatever the execution model of the tools, as it
+ * then only waits for them.
  * A response without tool calls is handed to a worker thread when the caller was on one: what follows it, such as
  * writing it to the chat memory, may block, as the caller could.
  * <p>
@@ -70,6 +72,7 @@ public class ToolExecutionDispatchingStreamingChatModel implements StreamingChat
     private final QuarkusAiServiceContext context;
     private final AiServiceMethodCreateInfo methodCreateInfo;
     private final Map<String, ToolExecutor> toolExecutors;
+    private final boolean hasCompensableTool;
     private final Context vertxContext;
     private final boolean callerOnWorkerThread;
     private final AtomicBoolean cancelled;
@@ -90,6 +93,7 @@ public class ToolExecutionDispatchingStreamingChatModel implements StreamingChat
         this.context = context;
         this.methodCreateInfo = methodCreateInfo;
         this.toolExecutors = toolExecutors;
+        this.hasCompensableTool = hasCompensableTool(toolExecutors);
         this.vertxContext = vertxContext;
         this.callerOnWorkerThread = callerOnWorkerThread;
         this.cancelled = cancelled;
@@ -226,12 +230,24 @@ public class ToolExecutionDispatchingStreamingChatModel implements StreamingChat
             toolThread = mostPermissive(toolThread, toolThread(toolExecutionRequest.name()));
         }
         if (toolThread == ToolThread.EVENT_LOOP
-                && (methodCreateInfo.isChatMemoryMayBlock() || context.hasDynamicToolProvider())) {
+                && (methodCreateInfo.isChatMemoryMayBlock() || context.hasDynamicToolProvider() || hasCompensableTool)) {
             // the chat memory is written and read, and the dynamic tool providers are re-evaluated, on this thread after
-            // the tools are executed, and both may block
+            // the tools are executed, and both may block. So may the compensating actions of the tools executed so far,
+            // which run on this thread when one of these tools fails
             return ToolThread.WORKER_THREAD;
         }
         return toolThread;
+    }
+
+    private static boolean hasCompensableTool(Map<String, ToolExecutor> toolExecutors) {
+        for (ToolExecutor toolExecutor : toolExecutors.values()) {
+            if (toolExecutor instanceof QuarkusToolExecutor quarkusToolExecutor
+                    && quarkusToolExecutor.getMethodCreateInfo() != null
+                    && quarkusToolExecutor.getMethodCreateInfo().compensation() != null) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

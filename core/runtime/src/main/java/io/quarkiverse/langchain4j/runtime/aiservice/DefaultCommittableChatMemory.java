@@ -73,6 +73,40 @@ class DefaultCommittableChatMemory implements CommittableChatMemory {
         return new ArrayList<>(cachedView);
     }
 
+    /**
+     * Replaces the buffered messages and, unlike {@link #clear()}, leaves the delegate as it is until {@link #commit()}.
+     * The tool loop of LangChain4j calls it with the messages it read from {@link #messages()}, in which it replaced the
+     * results of the tools that it rolled back.
+     */
+    @Override
+    public void set(Iterable<ChatMessage> messages) {
+        List<ChatMessage> replacement = new ArrayList<>();
+        for (ChatMessage message : messages) {
+            replacement.add(message);
+        }
+        if (historyView == null) {
+            newMessages.clear();
+            newMessages.addAll(replacement);
+        } else {
+            // the given messages are a view of the buffered history: what changed in it is replaced in the history
+            List<ChatMessage> view = messages();
+            if (replacement.size() != view.size()) {
+                throw new UnsupportedOperationException(
+                        "The messages of the view of a history can be replaced, but not added or removed");
+            }
+            for (int i = 0; i < view.size(); i++) {
+                if (!view.get(i).equals(replacement.get(i))) {
+                    // a message that the view created, such as a summary, is not in the history
+                    int index = newMessages.lastIndexOf(view.get(i));
+                    if (index >= 0) {
+                        newMessages.set(index, replacement.get(i));
+                    }
+                }
+            }
+        }
+        cachedView = null;
+    }
+
     // the following operations are terminal
 
     @Override

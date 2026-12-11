@@ -3,7 +3,9 @@ package io.quarkiverse.langchain4j.agentic.runtime;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.lang.reflect.Type;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import dev.langchain4j.agentic.internal.AgenticScopeOwner;
 import dev.langchain4j.agentic.internal.InternalAgent;
@@ -17,10 +19,12 @@ import dev.langchain4j.agentic.scope.AgenticScope;
 import dev.langchain4j.agentic.scope.AgenticScopeAccess;
 import dev.langchain4j.agentic.scope.AgenticScopeRegistry;
 import dev.langchain4j.agentic.scope.DefaultAgenticScope;
+import dev.langchain4j.invocation.LangChain4jManaged;
 import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.observability.api.event.AiServiceEvent;
 import dev.langchain4j.observability.api.listener.AiServiceListener;
 import dev.langchain4j.service.memory.ChatMemoryAccess;
+import io.quarkiverse.langchain4j.runtime.tool.ToolCompensationDisabled;
 
 public abstract class AbstractQuarkusAgent implements InternalAgent, AgenticScopeOwner {
 
@@ -107,6 +111,23 @@ public abstract class AbstractQuarkusAgent implements InternalAgent, AgenticScop
      * methods of the agent type.
      */
     public Object invokeAgentMethod(Method method, Object[] args) throws Throwable {
+        Map<Class<? extends LangChain4jManaged>, LangChain4jManaged> callerParameters = LangChain4jManaged.current();
+        if (callerParameters == null || !agent.leaf()
+                || !CompensatedAgents.leavesOut((AgenticScope) callerParameters.get(AgenticScope.class), agent.type())) {
+            return invokeWithInstanceMemoryId(method, args);
+        }
+        // the workflows of this call do not compensate this agent, which other workflows may have made compensate
+        Map<Class<? extends LangChain4jManaged>, LangChain4jManaged> parameters = new HashMap<>(callerParameters);
+        parameters.put(ToolCompensationDisabled.class, ToolCompensationDisabled.INSTANCE);
+        LangChain4jManaged.setCurrent(parameters);
+        try {
+            return invokeWithInstanceMemoryId(method, args);
+        } finally {
+            LangChain4jManaged.restore(callerParameters);
+        }
+    }
+
+    private Object invokeWithInstanceMemoryId(Method method, Object[] args) throws Throwable {
         if (instanceMemoryId == null) {
             return invokeOnAgent(method, args);
         }

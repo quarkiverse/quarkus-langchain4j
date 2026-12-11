@@ -63,6 +63,15 @@ class ImmediateFlushChatMemory implements CommittableChatMemory {
         return delegate.messages();
     }
 
+    /**
+     * The delegate replaces its messages at once, instead of clearing them and adding the given ones one by one. When it
+     * sends a view of its history to the model, the given messages are that view, which it reconciles with its history.
+     */
+    @Override
+    public void set(Iterable<ChatMessage> messages) {
+        delegate.set(messages);
+    }
+
     @Override
     public void clear() {
         delegate.clear();

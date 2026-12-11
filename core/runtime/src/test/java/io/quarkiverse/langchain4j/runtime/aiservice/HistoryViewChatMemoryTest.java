@@ -2,11 +2,13 @@ package io.quarkiverse.langchain4j.runtime.aiservice;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.util.ArrayList;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
@@ -66,12 +68,70 @@ class HistoryViewChatMemoryTest {
     }
 
     /**
+     * The tool loop of LangChain4j reads the messages, replaces the result of a tool that it rolled back and sets them.
+     */
+    @Test
+    void deferredMemoryReplacesInTheBufferedHistoryTheMessagesChangedInTheView() {
+        LastTwoMemory delegate = new LastTwoMemory();
+        delegate.history.addAll(List.of(SystemMessage.from("system"), UserMessage.from("q1"), AiMessage.from("a1")));
+        DefaultCommittableChatMemory memory = new DefaultCommittableChatMemory(delegate);
+        memory.add(UserMessage.from("q2"));
+        memory.add(AiMessage.from("a2"));
+
+        List<ChatMessage> view = memory.messages();
+        view.set(1, UserMessage.from("q2 (rewritten)"));
+        memory.set(view);
+
+        assertEquals(List.of(SystemMessage.from("system"), UserMessage.from("q2 (rewritten)"), AiMessage.from("a2")),
+                memory.messages());
+        // nothing is stored until the memory is committed
+        assertEquals(List.of(SystemMessage.from("system"), UserMessage.from("q1"), AiMessage.from("a1")),
+                delegate.history);
+
+        memory.commit();
+        assertFalse(delegate.setCalled);
+        assertEquals(List.of(SystemMessage.from("system"), UserMessage.from("q1"), AiMessage.from("a1"),
+                UserMessage.from("q2 (rewritten)"), AiMessage.from("a2")), delegate.history);
+    }
+
+    @Test
+    void deferredMemoryRejectsAViewWithAnotherNumberOfMessages() {
+        LastTwoMemory delegate = new LastTwoMemory();
+        delegate.history.addAll(List.of(UserMessage.from("q1"), AiMessage.from("a1"), UserMessage.from("q2")));
+        DefaultCommittableChatMemory memory = new DefaultCommittableChatMemory(delegate);
+
+        assertThrows(UnsupportedOperationException.class, new Executable() {
+            @Override
+            public void execute() {
+                memory.set(List.of(UserMessage.from("q2")));
+            }
+        });
+    }
+
+    @Test
+    void immediateMemoryLetsTheDelegateReconcileTheChangedView() {
+        LastTwoMemory delegate = new LastTwoMemory();
+        delegate.history.addAll(List.of(SystemMessage.from("system"), UserMessage.from("q1"), AiMessage.from("a1"),
+                UserMessage.from("q2"), AiMessage.from("a2")));
+        ImmediateFlushChatMemory memory = new ImmediateFlushChatMemory(delegate);
+
+        List<ChatMessage> view = memory.messages();
+        view.set(1, UserMessage.from("q2 (rewritten)"));
+        memory.set(view);
+
+        assertEquals(view, delegate.set);
+        // the history is not replaced by its view
+        assertEquals(5, delegate.history.size());
+    }
+
+    /**
      * Stores everything, sends the system message and the last two other messages.
      */
     static class LastTwoMemory implements HistoryViewChatMemory {
         final List<ChatMessage> history = new ArrayList<>();
         int viewCalls;
         boolean setCalled;
+        Iterable<ChatMessage> set;
 
         @Override
         public Object id() {
@@ -106,6 +166,7 @@ class HistoryViewChatMemoryTest {
         @Override
         public void set(Iterable<ChatMessage> messages) {
             setCalled = true;
+            set = messages;
         }
 
         @Override

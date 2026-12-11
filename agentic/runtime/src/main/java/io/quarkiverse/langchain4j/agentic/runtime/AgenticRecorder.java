@@ -478,6 +478,7 @@ public class AgenticRecorder {
                 for (AgentListener listener : listeners) {
                     agenticContext.agenticService().listener(listener);
                 }
+                agenticContext.agenticService().listener(CompensatedAgents.LISTENER);
                 return;
             }
             if (agenticContext.agentBuilder() == null) {

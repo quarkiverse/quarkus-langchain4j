@@ -604,6 +604,56 @@ This class is a CDI bean defaulting to `@Singleton` scope.
 - Parameters (optional): `Throwable` and/or `ToolErrorContext`
 - Return type: `String` or `ToolErrorHandlerResult`
 
+[[compensating-tool-executions]]
+=== Compensating Tool Executions
+
+A tool can have a side effect, like a reservation, that the failure of a later tool leaves in place.
+The compensating action of a tool undoes it: it is a method annotated with `@CompensateFor` naming the tool, declared by the class that declares the tool.
+It takes the parameters of the tool, and receives the arguments of the execution to undo, or it takes the `ToolExecution` itself:
+
+[source,java]
+----
+public class BookingTools {
+
+    @Tool("Reserves a room")
+    public String reserve(String room) { /*...*/ }
+
+    @CompensateFor("reserve")
+    public void cancel(String room) { /*...*/ }
+
+    @Tool("Charges the price of a room")
+    public String charge(String room) { /*...*/ }
+}
+----
+
+An AI service built programmatically with `compensateOnToolErrors(true)` invokes the compensating actions when a tool fails:
+
+[source,java]
+----
+BookingService bookingService = AiServices.builder(BookingService.class)
+        .chatModel(chatModel)
+        .tools(new BookingTools())
+        .compensateOnToolErrors(true)
+        .build();
+----
+
+When `charge` fails after `reserve`, `cancel` is invoked, and the LLM is told that `reserve` was rolled back: the result of the tool is replaced by an error, in the chat memory too.
+
+* The tools compensated are the ones that the invocation of the AI service executed until then, including the ones that earlier responses of the LLM requested, last executed first.
+* They are compensated also when the failure of the tool fails the invocation, for example because the tool execution error handler rethrows it.
+* The streaming methods, returning a `Multi` or a `TokenStream`, compensate their tools too.
+* A tool without a compensating action is skipped.
+* A compensating method can return a `Uni` or a `CompletionStage`: the next compensating action runs when it completes.
+* A compensating method can block. For this reason a streaming method never executes its tools on the event loop when one of them has a compensating method, even if they are all annotated with `@NonBlocking`.
+* When a compensating action fails, the failure is logged and the other ones still run. The LLM is told that the tool could not be rolled back, and the `ToolCompensatedEvent` of the tool has the failure as its `compensationError()`.
+* The build fails when a `@CompensateFor` method names a tool that its class does not declare, takes other parameters, or returns a `Multi`.
+
+[NOTE]
+====
+* Cancelling the subscription of a `Multi` does not compensate the tools executed until then.
+* `@RegisterAiService` has no equivalent of this option. In an agentic workflow, `compensateOnError` compensates the tools of all its agents, see xref:agentic.adoc#_compensating_tool_executions[Compensating Tool Executions].
+====
+
 == Document Retrieval (RAG)
 
 Integrate document retrieval using `RetrievalAugmentor`:
