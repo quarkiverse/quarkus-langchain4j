@@ -26,7 +26,9 @@ import dev.langchain4j.agentic.internal.InternalAgent;
 import dev.langchain4j.agentic.observability.AgentListener;
 import dev.langchain4j.agentic.observability.AgentMonitor;
 import dev.langchain4j.agentic.observability.ComposedAgentListener;
+import dev.langchain4j.agentic.scope.AgenticScopePersister;
 import dev.langchain4j.agentic.scope.AgenticScopeSerializer;
+import dev.langchain4j.agentic.scope.AgenticScopeStore;
 import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.decision.DecisionModel;
@@ -41,6 +43,7 @@ import io.quarkus.arc.ClientProxy;
 import io.quarkus.arc.SyntheticCreationalContext;
 import io.quarkus.arc.runtime.BeanContainer;
 import io.quarkus.runtime.RuntimeValue;
+import io.quarkus.runtime.ShutdownContext;
 import io.quarkus.runtime.annotations.Recorder;
 import io.quarkus.runtime.annotations.RuntimeInit;
 import io.quarkus.runtime.annotations.StaticInit;
@@ -214,6 +217,19 @@ public class AgenticRecorder {
                 log.warnf("Unable to register class '%s' for AgenticScope deserialization", className);
             }
         }
+    }
+
+    /**
+     * Installs the application's {@link AgenticScopeStore} bean, so that agentic scopes are persisted without calling
+     * {@link AgenticScopePersister#setStore(AgenticScopeStore)} manually. Only recorded when the application has such a
+     * bean. {@code setStore} is the only way langchain4j-agentic offers to set a store other than a
+     * {@link java.util.ServiceLoader} provider, and the store is static: langchain4j-agentic is not reloaded in dev
+     * mode, so it is removed again on shutdown.
+     */
+    @RuntimeInit
+    public void installAgenticScopeStore(BeanContainer beanContainer, ShutdownContext shutdownContext) {
+        AgenticScopePersister.setStore(beanContainer.beanInstance(AgenticScopeStore.class));
+        shutdownContext.addShutdownTask(() -> AgenticScopePersister.setStore(null));
     }
 
     @RuntimeInit

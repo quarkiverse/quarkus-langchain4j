@@ -46,6 +46,7 @@ import dev.langchain4j.agentic.declarative.ParallelMapperAgent;
 import dev.langchain4j.agentic.internal.AgenticScopeOwner;
 import dev.langchain4j.agentic.internal.InternalAgent;
 import dev.langchain4j.agentic.scope.AgenticScopeAccess;
+import dev.langchain4j.agentic.scope.AgenticScopeStore;
 import dev.langchain4j.observability.api.listener.AiServiceResponseReceivedListener;
 import dev.langchain4j.service.IllegalConfigurationException;
 import dev.langchain4j.service.memory.ChatMemoryAccess;
@@ -89,6 +90,7 @@ import io.quarkus.arc.deployment.CustomScopeAnnotationsBuildItem;
 import io.quarkus.arc.deployment.GeneratedBeanBuildItem;
 import io.quarkus.arc.deployment.GeneratedBeanGizmoAdaptor;
 import io.quarkus.arc.deployment.InterceptorResolverBuildItem;
+import io.quarkus.arc.deployment.SynthesisFinishedBuildItem;
 import io.quarkus.arc.deployment.SyntheticBeanBuildItem;
 import io.quarkus.arc.deployment.SyntheticBeansRuntimeInitBuildItem;
 import io.quarkus.arc.deployment.UnremovableBeanBuildItem;
@@ -110,6 +112,7 @@ import io.quarkus.deployment.builditem.CombinedIndexBuildItem;
 import io.quarkus.deployment.builditem.GeneratedClassBuildItem;
 import io.quarkus.deployment.builditem.IndexDependencyBuildItem;
 import io.quarkus.deployment.builditem.ServiceStartBuildItem;
+import io.quarkus.deployment.builditem.ShutdownContextBuildItem;
 import io.quarkus.deployment.builditem.nativeimage.ReflectiveClassBuildItem;
 import io.quarkus.gizmo.CatchBlockCreator;
 import io.quarkus.gizmo.ClassCreator;
@@ -1112,6 +1115,43 @@ public class AgenticProcessor {
             }
         }
         return result;
+    }
+
+    @BuildStep
+    UnremovableBeanBuildItem unremovableAgenticScopeStore() {
+        return UnremovableBeanBuildItem.beanTypes(AgenticScopeStore.class);
+    }
+
+    @BuildStep
+    @Record(ExecutionTime.RUNTIME_INIT)
+    @Consume(SyntheticBeansRuntimeInitBuildItem.class)
+    void installAgenticScopeStore(AgenticRecorder recorder, SynthesisFinishedBuildItem synthesisFinished,
+            BeanContainerBuildItem beanContainer, ShutdownContextBuildItem shutdownContext) {
+        if (synthesisFinished.beanStream().withBeanType(AgenticScopeStore.class).isEmpty()) {
+            return;
+        }
+        recorder.installAgenticScopeStore(beanContainer.getValue(), shutdownContext);
+    }
+
+    /**
+     * Fails the build when the application declares more than one {@link AgenticScopeStore} bean, instead of failing
+     * at startup when the store is installed.
+     */
+    @BuildStep
+    void validateAgenticScopeStore(ValidationPhaseBuildItem validationPhase,
+            BuildProducer<ValidationErrorBuildItem> validationErrors) {
+        BeanResolver beanResolver = validationPhase.getBeanResolver();
+        Set<BeanInfo> stores = beanResolver.resolveBeans(ClassType.create(DotName.createSimple(AgenticScopeStore.class)));
+        if (stores.size() < 2) {
+            return;
+        }
+        try {
+            beanResolver.resolveAmbiguity(stores);
+        } catch (RuntimeException e) {
+            validationErrors.produce(new ValidationErrorBuildItem(new IllegalConfigurationException(
+                    "Only one AgenticScopeStore bean can be installed by langchain4j-agentic, but found %d: %s. Keep one, or mark the one to use with @Alternative and @Priority"
+                            .formatted(stores.size(), stores))));
+        }
     }
 
     @BuildStep
