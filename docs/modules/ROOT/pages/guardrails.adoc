@@ -76,6 +76,30 @@ When an accumulator is set, the output guardrail chain is invoked for **each ite
 
 In the case of a retry, the accumulator is called again with the new response, restarting the stream from the beginning. The same behavior applies for reprompts.
 
+== Built-in input guardrails
+
+=== DelimiterInputGuardrail
+
+`io.quarkiverse.langchain4j.guardrails.DelimiterInputGuardrail` rejects a call when the value of a template variable contains the delimiter around it in the `@UserMessage` template.
+Without it, an input that contains `---` can close the delimited block and add instructions after it:
+
+[source,java]
+----
+@UserMessage("""
+    Summarize the text delimited by ---
+
+    ---
+    {text}
+    ---
+    """)
+@InputGuardrails(DelimiterInputGuardrail.class)
+String summarize(String text);
+----
+
+It is a best-effort check, not a complete defense against prompt injection.
+The model can still follow instructions that stay inside the block, only the `@UserMessage` template is checked, and lookalike letters or a fence on the same line as the placeholder are not detected.
+See xref:guide-prompt-engineering.adoc#delimiters[Input Delimiters] for how it works and its limits.
+
 == Going Further
 
 [.lead]

@@ -81,7 +81,7 @@ Want to see generation settings in action? Try adjusting `temperature` or `max-t
 == Input Delimiters
 
 Delimiters help the model understand where the actual input begins and ends.
-This technique improves clarity, prevents misinterpretation, and helps reduce prompt injection risks.
+This technique improves clarity and prevents misinterpretation.
 
 [source,text]
 ----
@@ -110,6 +110,44 @@ public interface SummaryService {
     String summarize(String input);
 }
 ----
+
+Delimiters do not stop prompt injection on their own: an input that contains `---` can close the block and add instructions after it.
+Add the built-in `DelimiterInputGuardrail` to reject such input:
+
+[source,java]
+----
+import dev.langchain4j.service.guardrail.InputGuardrails;
+import io.quarkiverse.langchain4j.guardrails.DelimiterInputGuardrail;
+
+@RegisterAiService
+@SystemMessage("You are a professional summarizer.")
+public interface SummaryService {
+
+    @UserMessage("""
+        Objective: Write a summary of the text delimited by ---
+
+        ---
+        {input}
+        ---
+        """)
+    @InputGuardrails(DelimiterInputGuardrail.class)
+    String summarize(String input);
+}
+----
+
+=== How it works and its limits
+
+The guardrail checks each variable whose placeholder stands alone on its line in the `@UserMessage` template.
+It reads the nearest non-blank lines before and after the placeholder as delimiters when they contain a run of at least three identical punctuation characters (such as `---`, `===` or `+```+`) or are a tag (such as `<text>`), and it fails the call if the variable's value contains one of them.
+Placeholders on adjacent lines share the fence that encloses them.
+The match is case-insensitive, so `</TEXT>` closes a `<text>` block, and it ignores zero-width characters and treats Unicode and fullwidth dashes (such as `—` or `－`) as `-`.
+
+It is a best-effort check, with these limits:
+
+* It is defense in depth: the model can still follow instructions that stay inside the delimited block, so keep output guardrails and least-privilege tools.
+* Only the `@UserMessage` template is checked: variables in a `@SystemMessage` template, or a user message passed as a method parameter, are not.
+* Other lookalike characters, such as homoglyph letters in a tag name, are not detected.
+* A fence on the same line as the placeholder (such as `--- {input} ---`) is not detected.
 
 [#zero-shot]
 == Zero-Shot Prompting
