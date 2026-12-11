@@ -8,6 +8,7 @@ import io.quarkiverse.langchain4j.chatscopes.ChatScope;
 import io.quarkiverse.langchain4j.chatscopes.HandledApplicationException;
 import io.quarkiverse.langchain4j.chatscopes.RouteNotFound;
 import io.quarkiverse.langchain4j.chatscopes.internal.ChatScopeManagedContext.ChatScopeImpl;
+import io.quarkiverse.langchain4j.chatscopes.spi.ServerChatRouteContext;
 import io.smallrye.mutiny.Uni;
 
 public class ChatRouter {
@@ -52,12 +53,13 @@ public class ChatRouter {
     }
 
     public void execute(String scopeId, ServerChatRouteContext ctx) {
+        ServerContextWrapper wrapper = new ServerContextWrapper(ctx);
         try {
             log.debugf("Attaching to chat scope: %s", scopeId);
             ChatScopeImpl scope = ChatScopeManagedContext.INSTANCE.activate(scopeId);
             RequestScopedChatRouteContext delegate = ChatRouteRecorder.CONTAINER
                     .beanInstance(RequestScopedChatRouteContext.class);
-            delegate.setDelegate(ctx);
+            delegate.setDelegate(wrapper);
             log.debugf("Executing chat route: %s::%s", scope.getId(), scope.getRoute());
             executeCurrent(scope);
             log.debugv("Returning from router");
@@ -69,14 +71,14 @@ public class ChatRouter {
         } catch (ContextNotActiveException e) {
             log.error("Session not active", e);
             wipeMemoryIfScheduled();
-            ctx.response().sessionNotActive();
+            wrapper.response().sessionNotActive();
         } catch (UnhandledApplicationException unhandled) {
             ExceptionMapper.Handler handler = null;
             try {
                 handler = ExceptionMapper.handle(unhandled);
                 if (handler != null) {
                     try {
-                        handler.handle(unhandled.getCause(), ctx);
+                        handler.handle(unhandled.getCause(), wrapper);
                         wipeMemoryIfScheduled();
                         ctx.response().completed(ChatScope.id());
                         return;
@@ -94,11 +96,11 @@ public class ChatRouter {
 
             log.error("Unhandled application exception", unhandled.getCause());
             wipeMemoryIfScheduled();
-            ctx.response().serverError();
+            wrapper.response().serverError();
         } catch (Exception e) {
             log.error("Error executing chat route", e);
             wipeMemoryIfScheduled();
-            ctx.response().serverError();
+            wrapper.response().serverError();
         } finally {
             ChatScopeManagedContext.INSTANCE.deactivate();
         }

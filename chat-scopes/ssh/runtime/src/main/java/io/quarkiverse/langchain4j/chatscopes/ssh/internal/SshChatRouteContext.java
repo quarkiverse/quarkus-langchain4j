@@ -5,7 +5,7 @@ import java.lang.reflect.Type;
 import io.quarkiverse.langchain4j.chatscopes.ChatRouteConstants;
 import io.quarkiverse.langchain4j.chatscopes.ChatRouteContext;
 import io.quarkiverse.langchain4j.chatscopes.ChatScope;
-import io.quarkiverse.langchain4j.chatscopes.internal.ServerChatRouteContext;
+import io.quarkiverse.langchain4j.chatscopes.spi.ServerChatRouteContext;
 import io.quarkiverse.langchain4j.chatscopes.ssh.PromptChange;
 import io.quarkiverse.langchain4j.chatscopes.ssh.SshSession;
 
@@ -31,7 +31,7 @@ class SshChatRouteContext implements ServerChatRouteContext {
     }
 
     @Override
-    public Request request() {
+    public ChatRouteContext.Request request() {
         return request;
     }
 

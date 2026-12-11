@@ -15,7 +15,7 @@ import io.quarkiverse.langchain4j.chatscopes.ChatRouteContext;
 import io.quarkiverse.langchain4j.chatscopes.RouteNotFound;
 import io.quarkiverse.langchain4j.chatscopes.internal.ChatRouter;
 import io.quarkiverse.langchain4j.chatscopes.internal.ChatScopeManagedContext;
-import io.quarkiverse.langchain4j.chatscopes.internal.ServerChatRouteContext;
+import io.quarkiverse.langchain4j.chatscopes.spi.ServerChatRouteContext;
 import io.quarkus.websockets.next.OnTextMessage;
 import io.quarkus.websockets.next.WebSocket;
 import io.quarkus.websockets.next.WebSocketConnection;
@@ -65,7 +65,7 @@ public class ChatRouteEndpoint {
         }
 
         @Override
-        public Request request() {
+        public ChatRouteContext.Request request() {
             return request;
         }
 
@@ -90,11 +90,6 @@ public class ChatRouteEndpoint {
             @Override
             public void event(String event, Object data) {
                 sendEvent(chatId, event, data);
-            }
-
-            @Override
-            public void stream(String packet) {
-                event(ChatRouteConstants.STREAM, packet);
             }
 
             @Override
