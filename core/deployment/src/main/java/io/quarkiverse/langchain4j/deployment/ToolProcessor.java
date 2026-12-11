@@ -44,6 +44,7 @@ import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.Opcodes;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonProperty;
 
 import dev.langchain4j.agent.tool.ReturnBehavior;
 import dev.langchain4j.agent.tool.SearchBehavior;
@@ -114,7 +115,10 @@ public class ToolProcessor {
     private static final DotName TOOL = DotName.createSimple(Tool.class);
 
     private static final DotName TOOL_MEMORY_ID = DotName.createSimple(ToolMemoryId.class);
+    // Jackson 3 moved databind and core to tools.jackson.* but kept the annotations in
+    // com.fasterxml.jackson.annotation, so these DotNames cover both Jackson 2 and Jackson 3 users.
     private static final DotName JSON_IGNORE = DotName.createSimple(JsonIgnore.class);
+    private static final DotName JSON_PROPERTY = DotName.createSimple(JsonProperty.class);
     private static final DotName INVOCATION_PARAMETERS = DotName.createSimple(InvocationParameters.class);
     private static final DotName INVOCATION_CONTEXT = DotName.createSimple(InvocationContext.class);
 
@@ -1169,7 +1173,9 @@ public class ToolProcessor {
                 ClassInfo targetClass = index.getClassByName(type.name());
 
                 if (targetClass != null) {
-                    buildSchema(index, builder, targetClass, context);
+                    List<String> required = new ArrayList<>();
+                    buildSchema(index, builder, targetClass, context, required);
+                    builder.required(required);
                 } else {
                     log.warnf("The type '%s' could not be accessed from the index", type.name());
                 }
@@ -1187,11 +1193,19 @@ public class ToolProcessor {
         throw new IllegalArgumentException("Unsupported type: " + type);
     }
 
-    private void buildSchema(IndexView index, Builder builder, ClassInfo targetClass, SchemaContext context) {
+    /**
+     * Adds the fields of a complex tool-parameter type to its object schema. Like upstream
+     * {@code JsonSchemaElementUtils#jsonObjectOrReferenceSchemaFrom} does for tool parameters, every field is
+     * {@code required} unless it carries a {@code @JsonProperty} that says otherwise (upstream's
+     * {@code isRequired(Field, true)}): a field the LLM is free to omit arrives as {@code null} in the tool,
+     * so the user's type has to opt into that explicitly.
+     */
+    private void buildSchema(IndexView index, Builder builder, ClassInfo targetClass, SchemaContext context,
+            List<String> required) {
         if (targetClass.superName() != null) {
             ClassInfo superClass = index.getClassByName(targetClass.superName());
             if (superClass != null) {
-                buildSchema(index, builder, superClass, context);
+                buildSchema(index, builder, superClass, context, required);
             }
         }
         Optional.of(targetClass)
@@ -1208,7 +1222,24 @@ public class ToolProcessor {
                     var fieldSchema = toJsonSchemaElement(fieldType, index, fieldDescription, context);
 
                     builder.addProperty(fieldName, fieldSchema);
+                    if (isRequired(field)) {
+                        required.add(fieldName);
+                    }
                 });
+    }
+
+    /**
+     * Mirrors upstream {@code JsonSchemaElementUtils#isRequired(Field, boolean)} with the default of {@code true}
+     * that {@code ToolSpecifications} uses for tool parameters: a {@code @JsonProperty} on the field decides, and
+     * its {@code required} attribute defaults to {@code false} (Jandex does not materialize annotation defaults).
+     */
+    private static boolean isRequired(FieldInfo field) {
+        AnnotationInstance jsonProperty = field.annotation(JSON_PROPERTY);
+        if (jsonProperty == null) {
+            return true;
+        }
+        AnnotationValue required = jsonProperty.value("required");
+        return required != null && required.asBoolean();
     }
 
     private boolean isComplexType(Type type) {
