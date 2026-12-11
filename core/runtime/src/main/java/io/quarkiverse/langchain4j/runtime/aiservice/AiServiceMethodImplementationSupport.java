@@ -530,21 +530,21 @@ public class AiServiceMethodImplementationSupport {
         // The tool loop of LangChain4j executes the tools that the model requests and calls the model with their
         // results, until the model gives its final response or a tool ends the loop with an immediate return.
         // It adds the responses of the model and the results of the tools to the chat memory, which is committed below.
+        ChatRequestParameters parametersAfterToolExecution = parametersAfterToolExecution(context,
+                chatModel.defaultRequestParameters(), untransformedChatRequest.parameters());
+        Function<ChatRequest, ChatResponse> chatModelInvoker = new Function<ChatRequest, ChatResponse>() {
+            @Override
+            public ChatResponse apply(ChatRequest request) {
+                log.debug("Attempting to obtain AI response");
+                ChatResponse nextResponse = chatModel.chat(request);
+                log.debug("AI response obtained");
+                ensureToolCallsWithinLimit(context, nextResponse);
+                return nextResponse;
+            }
+        };
         ToolServiceResult toolServiceResult = context.toolService.executeInferenceAndToolsLoop(context, memoryId,
-                firstResponse,
-                parametersAfterToolExecution(context, chatModel.defaultRequestParameters(),
-                        untransformedChatRequest.parameters()),
-                messagesToSend, committableChatMemory, invocationContext, toolServiceContext,
-                new Function<ChatRequest, ChatResponse>() {
-                    @Override
-                    public ChatResponse apply(ChatRequest request) {
-                        log.debug("Attempting to obtain AI response");
-                        ChatResponse nextResponse = chatModel.chat(request);
-                        log.debug("AI response obtained");
-                        ensureToolCallsWithinLimit(context, nextResponse);
-                        return nextResponse;
-                    }
-                });
+                firstResponse, parametersAfterToolExecution, messagesToSend, committableChatMemory, invocationContext,
+                toolServiceContext, chatModelInvoker);
 
         if (toolServiceResult.toolApprovalRequest() != null) {
             // the invocation is suspended, none of the requested tools ran, and there is no response to return
@@ -604,8 +604,12 @@ public class AiServiceMethodImplementationSupport {
         ChatResponse finalModelResponse = response;
 
         String userMessageTemplate = methodCreateInfo.getUserMessageTemplate();
+        // the model can answer a reprompt with tool execution requests, which the guardrails must not validate
+        ChatExecutor repromptExecutor = new ToolAwareRepromptExecutor(chatExecutor, context,
+                methodCreateInfo.getInterfaceName(), memoryId, parametersAfterToolExecution, invocationContext,
+                toolServiceContext, chatModelInvoker);
         var guardrailResult = GuardrailsSupport.executeOutputGuardrails(guardrailService, methodCreateInfo, response,
-                chatExecutor,
+                repromptExecutor,
                 GuardrailRequestParams.builder()
                         .chatMemory(committableChatMemory)
                         .augmentationResult(augmentationResult)
