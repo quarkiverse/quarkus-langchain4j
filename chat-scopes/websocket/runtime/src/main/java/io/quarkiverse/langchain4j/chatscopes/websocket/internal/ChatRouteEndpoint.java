@@ -15,7 +15,7 @@ import io.quarkiverse.langchain4j.chatscopes.ChatRouteContext;
 import io.quarkiverse.langchain4j.chatscopes.RouteNotFound;
 import io.quarkiverse.langchain4j.chatscopes.internal.ChatRouter;
 import io.quarkiverse.langchain4j.chatscopes.internal.ChatScopeManagedContext;
-import io.quarkiverse.langchain4j.chatscopes.spi.ServerChatRouteContext;
+import io.quarkiverse.langchain4j.chatscopes.spi.ConnectorContext;
 import io.quarkus.websockets.next.OnTextMessage;
 import io.quarkus.websockets.next.WebSocket;
 import io.quarkus.websockets.next.WebSocketConnection;
@@ -53,7 +53,7 @@ public class ChatRouteEndpoint {
         sendEvent(connection, chatId, event, data);
     }
 
-    public class ChatRouteContextImpl implements ServerChatRouteContext {
+    public class ChatRouteContextImpl implements ConnectorContext {
         public String chatId;
         public ResponseImpl response;
         public RequestImpl request;
@@ -70,7 +70,7 @@ public class ChatRouteEndpoint {
         }
 
         @Override
-        public ServerResponseChannel response() {
+        public ConnectorResponse response() {
             return response;
         }
 
@@ -86,7 +86,7 @@ public class ChatRouteEndpoint {
             }
         }
 
-        public class ResponseImpl implements ServerResponseChannel {
+        public class ResponseImpl implements ConnectorResponse {
             @Override
             public void event(String event, Object data) {
                 sendEvent(chatId, event, data);

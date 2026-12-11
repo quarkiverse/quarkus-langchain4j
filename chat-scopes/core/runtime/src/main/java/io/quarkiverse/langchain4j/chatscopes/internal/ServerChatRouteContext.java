@@ -5,17 +5,17 @@ import java.util.function.Function;
 
 import io.quarkiverse.langchain4j.chatscopes.ChatRouteConstants;
 import io.quarkiverse.langchain4j.chatscopes.ChatRouteContext;
-import io.quarkiverse.langchain4j.chatscopes.spi.ServerChatRouteContext;
+import io.quarkiverse.langchain4j.chatscopes.spi.ConnectorContext;
 
 /**
  * SPI for chat route connectors
  */
-final public class ServerContextWrapper implements ChatRouteContext {
-    protected final ServerChatRouteContext delegate;
-    protected final ResponseWrapper wrapper = new ResponseWrapper();
+final public class ServerChatRouteContext implements ChatRouteContext {
+    protected final ConnectorContext delegate;
+    protected final ServerResponseChannel wrapper = new ServerResponseChannel();
     protected final Stack<EventTransfomerRepository> transformers = new Stack<>();
 
-    public ServerContextWrapper(ServerChatRouteContext delegate) {
+    public ServerChatRouteContext(ConnectorContext delegate) {
         this.delegate = delegate;
     }
 
@@ -33,11 +33,11 @@ final public class ServerContextWrapper implements ChatRouteContext {
     }
 
     @Override
-    public ResponseWrapper response() {
+    public ServerResponseChannel response() {
         return wrapper;
     }
 
-    public class ResponseWrapper implements ResponseChannel, ServerChatRouteContext.ServerResponseChannel {
+    public class ServerResponseChannel implements ResponseChannel, ConnectorContext.ConnectorResponse {
 
         public void stream(String packet) {
             event(ChatRouteConstants.STREAM, packet);

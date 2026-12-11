@@ -125,17 +125,17 @@ class SshShell {
             return;
         }
         running = true;
-        context.executeBlocking(new Callable<SshChatRouteContext>() {
+        context.executeBlocking(new Callable<SshConnectorContext>() {
             @Override
-            public SshChatRouteContext call() {
+            public SshConnectorContext call() {
                 return handler.chat(conversation.scopeId, session, identity, trimmed, out);
             }
-        }, false).onComplete(new Handler<AsyncResult<SshChatRouteContext>>() {
+        }, false).onComplete(new Handler<AsyncResult<SshConnectorContext>>() {
             @Override
-            public void handle(AsyncResult<SshChatRouteContext> result) {
+            public void handle(AsyncResult<SshConnectorContext> result) {
                 running = false;
                 if (result.succeeded()) {
-                    SshChatRouteContext ctx = result.result();
+                    SshConnectorContext ctx = result.result();
                     conversation.update(ctx);
                     if (ctx.promptChanged()) {
                         customPrompt = ctx.prompt();

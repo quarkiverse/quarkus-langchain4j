@@ -8,15 +8,15 @@ import io.quarkiverse.langchain4j.chatscopes.ChatRouteConstants;
 import io.quarkiverse.langchain4j.chatscopes.ChatRouteContext;
 import io.quarkiverse.langchain4j.chatscopes.ChatScope;
 import io.quarkiverse.langchain4j.chatscopes.email.IncomingEmail;
-import io.quarkiverse.langchain4j.chatscopes.spi.ServerChatRouteContext;
+import io.quarkiverse.langchain4j.chatscopes.spi.ConnectorContext;
 
 /**
  * One chat route invocation for one email. An email gets one answer, so the response is collected and sent as
  * a single reply when the route completes. A route that fails sends no reply.
  */
-class EmailChatRouteContext implements ServerChatRouteContext {
+class EmailConnectorContext implements ConnectorContext {
 
-    private static final Logger log = Logger.getLogger(EmailChatRouteContext.class);
+    private static final Logger log = Logger.getLogger(EmailConnectorContext.class);
 
     private final InboundEmail inbound;
     private final EmailChatRouteHandler handler;
@@ -26,7 +26,7 @@ class EmailChatRouteContext implements ServerChatRouteContext {
     private String topScopeId;
     private String failure;
 
-    EmailChatRouteContext(InboundEmail inbound, IncomingEmail email, EmailChatRouteHandler handler) {
+    EmailConnectorContext(InboundEmail inbound, IncomingEmail email, EmailChatRouteHandler handler) {
         this.inbound = inbound;
         this.handler = handler;
         this.request = new RequestImpl(email);
@@ -38,7 +38,7 @@ class EmailChatRouteContext implements ServerChatRouteContext {
     }
 
     @Override
-    public ServerResponseChannel response() {
+    public ConnectorResponse response() {
         return response;
     }
 
@@ -75,7 +75,7 @@ class EmailChatRouteContext implements ServerChatRouteContext {
         }
     }
 
-    class ResponseImpl implements ServerResponseChannel {
+    class ResponseImpl implements ConnectorResponse {
         @Override
         public void event(String eventType, Object data) {
             if (data == null) {

@@ -73,7 +73,7 @@ class SshCommand {
             public Integer call() {
                 Conversation conversation = new Conversation();
                 try {
-                    SshChatRouteContext ctx = handler.chat(null, session, identity, message, out);
+                    SshConnectorContext ctx = handler.chat(null, session, identity, message, out);
                     conversation.update(ctx);
                     if (ctx.failure() != null) {
                         out.line("The chat route failed: " + ctx.failure(), TerminalWriter.RED);

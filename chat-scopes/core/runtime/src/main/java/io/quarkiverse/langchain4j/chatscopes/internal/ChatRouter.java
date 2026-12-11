@@ -8,7 +8,7 @@ import io.quarkiverse.langchain4j.chatscopes.ChatScope;
 import io.quarkiverse.langchain4j.chatscopes.HandledApplicationException;
 import io.quarkiverse.langchain4j.chatscopes.RouteNotFound;
 import io.quarkiverse.langchain4j.chatscopes.internal.ChatScopeManagedContext.ChatScopeImpl;
-import io.quarkiverse.langchain4j.chatscopes.spi.ServerChatRouteContext;
+import io.quarkiverse.langchain4j.chatscopes.spi.ConnectorContext;
 import io.smallrye.mutiny.Uni;
 
 public class ChatRouter {
@@ -52,8 +52,8 @@ public class ChatRouter {
         }
     }
 
-    public void execute(String scopeId, ServerChatRouteContext ctx) {
-        ServerContextWrapper wrapper = new ServerContextWrapper(ctx);
+    public void execute(String scopeId, ConnectorContext ctx) {
+        ServerChatRouteContext wrapper = new ServerChatRouteContext(ctx);
         try {
             log.debugf("Attaching to chat scope: %s", scopeId);
             ChatScopeImpl scope = ChatScopeManagedContext.INSTANCE.activate(scopeId);
