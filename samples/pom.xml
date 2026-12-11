@@ -20,6 +20,7 @@
         <module>chatbot-easy-rag</module>
         <module>chatbot-web-search</module>
         <module>chatbot</module>
+        <module>chatbot-evaluation</module>
         <module>chat-scopes-terminal</module>
         <!-- TODO:  temporarily removed until chat-routes-websocket gets into maven central -->
         <!-- <module>chat-scopes-web</module>-->
