@@ -27,3 +27,7 @@ and doesn't have image models explicitly disabled.
 and receive a list of scores for each appropriateness category (violence, sexual, hate,...).
 This page is currently only available with the `openai-vanilla` extension, and it
 appears if the application doesn't explicitly disable moderation models.
+
+The Dev UI footer also has a *ToolErrors* log: it lists the tool executions that failed, with the AI Service
+method, the tool, its arguments and the error message that was sent back to the model. It keeps the last
+100 failures, so you can open it after the request that failed.
