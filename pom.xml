@@ -51,7 +51,7 @@
     <quarkus-poi.version>4.0.0</quarkus-poi.version>
     <assertj.version>3.27.7</assertj.version>
     <sundrio.version>0.400.1</sundrio.version>
-    <quarkus-wiremock.version>1.8.1</quarkus-wiremock.version>
+    <quarkus-wiremock.version>2.0.0</quarkus-wiremock.version>
     <wiremock.version>3.13.2</wiremock.version>
     <quarkus-neo4j.version>6.8.3</quarkus-neo4j.version>
     <quarkus-qdrant.version>0.2.0</quarkus-qdrant.version>
