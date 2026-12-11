@@ -588,8 +588,8 @@ class AzureOpenAiRecorderEndpointTests {
                 }
 
                 @Override
-                public String quality() {
-                    return null;
+                public Optional<String> quality() {
+                    return Optional.empty();
                 }
 
                 @Override
@@ -599,6 +599,21 @@ class AzureOpenAiRecorderEndpointTests {
 
                 @Override
                 public Optional<String> user() {
+                    return Optional.empty();
+                }
+
+                @Override
+                public Optional<String> outputFormat() {
+                    return Optional.empty();
+                }
+
+                @Override
+                public Optional<String> background() {
+                    return Optional.empty();
+                }
+
+                @Override
+                public Optional<Integer> outputCompression() {
                     return Optional.empty();
                 }
 
