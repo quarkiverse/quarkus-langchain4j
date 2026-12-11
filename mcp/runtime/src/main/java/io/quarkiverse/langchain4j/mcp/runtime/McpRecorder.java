@@ -151,6 +151,7 @@ public class McpRecorder {
                         // TODO: it should be possible to choose a log handler class via configuration
                         .logHandler(new QuarkusDefaultMcpLogHandler(key))
                         .roots(initialRoots)
+                        .trustToolHints(runtimeConfig.trustToolHints().orElse(false))
                         .cacheToolList(runtimeConfig.cacheToolList().orElse(true))
                         .cacheResourceList(runtimeConfig.cacheResourceList().orElse(true))
                         .cachePromptList(runtimeConfig.cachePromptList().orElse(true))
@@ -218,7 +219,7 @@ public class McpRecorder {
     }
 
     public Function<SyntheticCreationalContext<ToolProvider>, ToolProvider> toolProviderFunction(
-            Set<String> mcpClientNames) {
+            Set<String> mcpClientNames, Map<String, McpToolApproval> toolApproval) {
         return new Function<>() {
             @Override
             public ToolProvider apply(SyntheticCreationalContext<ToolProvider> context) {
@@ -228,7 +229,7 @@ public class McpRecorder {
                     clients.put(mcpClientName, context.getInjectedReference(McpClient.class, qualifier));
                 }
                 boolean exposeResourcesAsTools = mcpRuntimeConfiguration.getValue().exposeResourcesAsTools().orElse(false);
-                return new QuarkusMcpToolProvider(clients, exposeResourcesAsTools);
+                return new QuarkusMcpToolProvider(clients, exposeResourcesAsTools, toolApproval);
             }
         };
     }
