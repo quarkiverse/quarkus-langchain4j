@@ -742,8 +742,12 @@ public class AiServiceMethodImplementationSupport {
         // holds as well.
         ChatResponse finalModelResponse = response;
 
+        // the model can answer a reprompt with tool execution requests, which the guardrails must not validate
+        ChatExecutor repromptExecutor = new ToolAwareRepromptExecutor(chatExecutor, context,
+                continuedMethod.getInterfaceName(), memoryId, parametersAfterToolExecution, invocationContext,
+                toolServiceContext, chatModelInvoker);
         var guardrailResult = GuardrailsSupport.executeOutputGuardrails(guardrailService, continuedMethod, response,
-                chatExecutor, outputGuardrailParams);
+                repromptExecutor, outputGuardrailParams);
 
         if (guardrailResult instanceof ChatResponse guardrailChatResponse) {
             AiMessage validatedAiMessage = guardrailChatResponse.aiMessage();
