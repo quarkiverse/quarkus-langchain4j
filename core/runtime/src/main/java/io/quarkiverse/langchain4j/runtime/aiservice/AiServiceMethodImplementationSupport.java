@@ -1103,6 +1103,22 @@ public class AiServiceMethodImplementationSupport {
             Object memoryId,
             CommittableChatMemory committableChatMemory,
             InvocationContext invocationContext) {
+        Optional<SystemMessage> systemMessage = createSystemMessage(createInfo, methodArgs, context, memoryId,
+                committableChatMemory, invocationContext);
+        if (context.systemMessageTransformer == null) {
+            return systemMessage;
+        }
+        String transformed = context.systemMessageTransformer.apply(systemMessage.map(SystemMessage::text).orElse(null),
+                invocationContext);
+        return Optional.ofNullable(transformed).map(SystemMessage::from);
+    }
+
+    private static Optional<SystemMessage> createSystemMessage(AiServiceMethodCreateInfo createInfo,
+            Object[] methodArgs,
+            QuarkusAiServiceContext context,
+            Object memoryId,
+            CommittableChatMemory committableChatMemory,
+            InvocationContext invocationContext) {
         List<ChatMessage> previousChatMessages = committableChatMemory.messages();
 
         if (createInfo.getSystemMessageInfo().isEmpty()) {
