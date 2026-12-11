@@ -1,4 +1,5 @@
 :project-version: 2.0.0
 :langchain4j-version: 1.25.0
 :langchain4j-embeddings-version: ${langchain4j-embeddings.version}
+:a2a-version: 1.5.1.Final
 :examples-dir: ./../examples/
