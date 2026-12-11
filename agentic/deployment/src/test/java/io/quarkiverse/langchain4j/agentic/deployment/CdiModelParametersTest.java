@@ -164,7 +164,8 @@ public class CdiModelParametersTest {
     @Test
     void plannerUsesDecisionModelBean() {
         mock.decision().reply(DecisionReply.of(
-                DecisionReply.choice("decision-agent", "billing", Map.of("billing", 0.9, "support", 0.1), null)));
+                DecisionReply.choice(DecisionRouterPlanner.CHOICE_QUESTION_NAME, "billing",
+                        Map.of("billing", 0.9, "support", 0.1), null)));
 
         assertThat(decisionRouter.route("Why was I charged twice?")).isEqualTo("billing answer");
 

@@ -114,7 +114,8 @@ public class MaxToolCallsPerResponseGlobalConfigTest {
                 .hasMessageContaining("3")
                 .hasMessageContaining("7");
 
-        Assertions.assertThat(Tools.invocations).isEqualTo(3);
+        // none of the tool calls of a response over the limit is executed
+        Assertions.assertThat(Tools.invocations).isZero();
     }
 
     @Test
@@ -131,6 +132,7 @@ public class MaxToolCallsPerResponseGlobalConfigTest {
                 .hasMessageContaining("2")
                 .hasMessageContaining("4");
 
-        Assertions.assertThat(Tools.invocations).isEqualTo(2);
+        // none of the tool calls of a response over the limit is executed
+        Assertions.assertThat(Tools.invocations).isZero();
     }
 }

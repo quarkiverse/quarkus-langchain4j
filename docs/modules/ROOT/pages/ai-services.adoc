@@ -177,7 +177,7 @@ Marks a class or an interface as an AI Service managed by CDI, creating a bean f
 |`maxToolCallsPerResponse`
 |Maximum number of tool calls allowed in a single LLM response.
 |0, meaning the configured value
-|If not set, the value of the `quarkus.langchain4j.ai-service.max-tool-calls-per-response` property will be used, unlimited by default. Exceeding the limit throws a `ToolCallsLimitExceededException`.
+|If not set, the value of the `quarkus.langchain4j.ai-service.max-tool-calls-per-response` property will be used, unlimited by default. Exceeding the limit throws a `ToolCallsLimitExceededException`, and none of the tool calls of that response is executed.
 
 |`allowContinuousForcedToolCalling`
 |Whether the `toolChoice` of the initial request is kept after the first tool call, instead of being set to `AUTO`.
@@ -536,7 +536,7 @@ If a tool fails in a way that fails the AI service invocation (for example becau
 ====
 * For streaming methods, `beforeToolExecution` and the tool executed events may be emitted in completion order rather than request order, while the tool results sent to the LLM are always in request order. The streamed response never waits for the tools on the event loop: when the model delivers it there, it waits on a virtual thread (or on a worker thread when virtual threads are disabled), whatever the execution model of the tools.
 * The request context is shared, not copied, between the concurrently executing tools. `@RequestScoped` beans used by tools must therefore be thread-safe when this option is enabled.
-* When `maxToolCallsPerResponse` is set, only the tool calls within the limit are executed before the `ToolCallsLimitExceededException` is thrown.
+* When `maxToolCallsPerResponse` is set, the tools of a streamed response are executed once the whole response is received, and none of them is executed when the response exceeds the limit.
 * The tools are deliberately not executed on the worker pool, because the AI service is often invoked from a worker thread (for example from a blocking REST endpoint) that then waits for the tools. If virtual threads are disabled via `quarkus.virtual-threads.enabled=false`, a dedicated unbounded pool of platform threads is used instead.
 ====
 

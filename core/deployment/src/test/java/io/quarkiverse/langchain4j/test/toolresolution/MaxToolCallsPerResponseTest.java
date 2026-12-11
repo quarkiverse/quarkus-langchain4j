@@ -132,7 +132,8 @@ public class MaxToolCallsPerResponseTest {
                 .hasMessageContaining("3")
                 .hasMessageContaining("5");
 
-        Assertions.assertThat(Tools.invocations).isEqualTo(3);
+        // none of the tool calls of a response over the limit is executed
+        Assertions.assertThat(Tools.invocations).isZero();
     }
 
     @Test

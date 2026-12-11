@@ -127,7 +127,7 @@ public class DecisionPlannersTest {
         @ApplicationScoped
         DecisionModel decisionModel() {
             return new FixedDecisionModel("fixed")
-                    .choice("decision-agent", "support", Map.of("billing", 0.2, "support", 0.8))
+                    .choice(DecisionRouterPlanner.CHOICE_QUESTION_NAME, "support", Map.of("billing", 0.2, "support", 0.8))
                     .yesNo("accepted", 0.3)
                     // the scheduler asks how useful each of its subagents that can run would be
                     .scale("drafter", 3, List.of(0.0, 0.0, 0.0, 1.0))
