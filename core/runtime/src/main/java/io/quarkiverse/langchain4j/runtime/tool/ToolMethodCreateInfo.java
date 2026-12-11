@@ -1,5 +1,7 @@
 package io.quarkiverse.langchain4j.runtime.tool;
 
+import java.util.List;
+
 import dev.langchain4j.agent.tool.ReturnBehavior;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import io.quarkiverse.langchain4j.guardrails.ToolMetadata;
@@ -14,7 +16,10 @@ public record ToolMethodCreateInfo(String methodName,
         boolean returnsAsyncResult,
         ReturnBehavior returnBehavior,
         ToolInputGuardrailsLiteral inputGuardrails,
-        ToolOutputGuardrailsLiteral outputGuardrails) {
+        ToolOutputGuardrailsLiteral outputGuardrails,
+        boolean requiresApproval,
+        String declaringClassName,
+        List<String> parameterTypeNames) {
 
     public enum ExecutionModel {
         BLOCKING,

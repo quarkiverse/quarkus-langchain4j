@@ -23,6 +23,8 @@ import dev.langchain4j.rag.RetrievalAugmentor;
 import dev.langchain4j.service.tool.ToolArgumentsErrorHandler;
 import dev.langchain4j.service.tool.ToolExecutionErrorHandler;
 import dev.langchain4j.service.tool.ToolProvider;
+import dev.langchain4j.service.tool.policy.ToolCallApprover;
+import dev.langchain4j.service.tool.policy.ToolCallPolicy;
 import dev.langchain4j.service.tool.search.ToolSearchStrategy;
 import io.quarkiverse.langchain4j.DefaultToolExecutionErrorHandler;
 import io.quarkiverse.langchain4j.ModelName;
@@ -38,6 +40,7 @@ import io.quarkiverse.langchain4j.runtime.aiservice.QuarkusAiServiceContext;
 import io.quarkiverse.langchain4j.runtime.aiservice.SystemMessageProvider;
 import io.quarkiverse.langchain4j.runtime.aiservice.SystemMessageProviderWithContext;
 import io.quarkiverse.langchain4j.runtime.aiservice.ThinkingHandler;
+import io.quarkiverse.langchain4j.runtime.aiservice.ToolApprovalSupport;
 import io.quarkiverse.langchain4j.runtime.skills.SkillsConfigurator;
 import io.quarkiverse.langchain4j.runtime.tool.LoggingToolExecutionErrorHandler;
 import io.quarkiverse.langchain4j.spi.DefaultMemoryIdProvider;
@@ -56,6 +59,10 @@ public class AiServicesRecorder {
     };
 
     private static final TypeLiteral<Instance<ToolSearchStrategy>> TOOL_SEARCH_STRATEGY_TYPE_LITERAL = new TypeLiteral<>() {
+    };
+    private static final TypeLiteral<Instance<ToolCallPolicy>> TOOL_CALL_POLICY_TYPE_LITERAL = new TypeLiteral<>() {
+    };
+    private static final TypeLiteral<Instance<ToolCallApprover>> TOOL_CALL_APPROVER_TYPE_LITERAL = new TypeLiteral<>() {
     };
 
     // the key is the interface's class name
@@ -89,7 +96,7 @@ public class AiServicesRecorder {
         return methodCreateInfo;
     }
 
-    private static void populateToolMetadata(AiServiceMethodCreateInfo methodCreateInfo) {
+    public static void populateToolMetadata(AiServiceMethodCreateInfo methodCreateInfo) {
         Map<String, AnnotationLiteral<?>> toolsClassInfo = methodCreateInfo.getToolClassInfo();
         if ((toolsClassInfo != null) && !toolsClassInfo.isEmpty()) {
             // we need to make sure we populate toolSpecifications and toolExecutors only the first time the method is called
@@ -252,6 +259,46 @@ public class AiServicesRecorder {
                         }
                         return toolExecutionErrorHandler.handle(cause, ctx);
                     });
+
+                    if (info.toolCallPolicySupplier() != null) {
+                        ToolCallPolicy toolCallPolicy = null;
+                        if (RegisterAiService.BeanIfExistsToolCallPolicySupplier.class.getName()
+                                .equals(info.toolCallPolicySupplier())) {
+                            Instance<ToolCallPolicy> instance = creationalContext
+                                    .getInjectedReference(TOOL_CALL_POLICY_TYPE_LITERAL);
+                            if (instance.isResolvable()) {
+                                toolCallPolicy = instance.get();
+                            }
+                        } else {
+                            Class<?> supplierClass = loadClass(info.toolCallPolicySupplier());
+                            Supplier<? extends ToolCallPolicy> supplier = (Supplier<? extends ToolCallPolicy>) creationalContext
+                                    .getInjectedReference(supplierClass);
+                            toolCallPolicy = supplier.get();
+                        }
+                        if (toolCallPolicy != null) {
+                            quarkusAiServices.toolCallPolicy(toolCallPolicy);
+                        }
+                    }
+
+                    if (info.toolCallApproverSupplier() != null) {
+                        ToolCallApprover toolCallApprover = null;
+                        if (RegisterAiService.BeanIfExistsToolCallApproverSupplier.class.getName()
+                                .equals(info.toolCallApproverSupplier())) {
+                            Instance<ToolCallApprover> instance = creationalContext
+                                    .getInjectedReference(TOOL_CALL_APPROVER_TYPE_LITERAL);
+                            if (instance.isResolvable()) {
+                                toolCallApprover = instance.get();
+                            }
+                        } else {
+                            Class<?> supplierClass = loadClass(info.toolCallApproverSupplier());
+                            Supplier<? extends ToolCallApprover> supplier = (Supplier<? extends ToolCallApprover>) creationalContext
+                                    .getInjectedReference(supplierClass);
+                            toolCallApprover = supplier.get();
+                        }
+                        if (toolCallApprover != null) {
+                            quarkusAiServices.toolCallApprover(toolCallApprover);
+                        }
+                    }
 
                     // if no explicit tools are provided, check if we should use a tool provider
                     if (info.toolProviderSupplier() != null) {
@@ -421,6 +468,11 @@ public class AiServicesRecorder {
                     }
 
                     aiServiceContext.applyConfiguredToolLimits();
+
+                    AiServiceClassCreateInfo classCreateInfo = metadata.get(info.serviceClassName());
+                    if (classCreateInfo != null) {
+                        ToolApprovalSupport.validate(aiServiceContext, classCreateInfo.methodMap().values());
+                    }
 
                     return aiServiceContext;
                 } catch (ClassNotFoundException e) {
