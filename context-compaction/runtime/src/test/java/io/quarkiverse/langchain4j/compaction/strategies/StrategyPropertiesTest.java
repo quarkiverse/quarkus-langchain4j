@@ -34,6 +34,7 @@ import io.quarkiverse.langchain4j.compaction.runtime.InMemoryToolOutputArchive;
 class StrategyPropertiesTest {
 
     static final int SEEDS = 300;
+    static final String PIPELINE_WITH_PINNED = "pipeline with a pinned message";
     static final Instant NOW = Instant.parse("2026-10-20T12:00:00Z");
 
     /**
@@ -54,11 +55,32 @@ class StrategyPropertiesTest {
                 Duration.ofMinutes(20), Duration.ofHours(2), 100, 100), new Fixtures.RecordingSummarizer()));
         strategies.put(Strategies.RELEVANCE, () -> new RelevanceStrategy(new RelevanceStrategy.Options(2, 2), null));
         strategies.put(Strategies.PIPELINE, StrategyPropertiesTest::defaultPipeline);
+        strategies.put(PIPELINE_WITH_PINNED, new Supplier<CompactionStrategy>() {
+            @Override
+            public CompactionStrategy get() {
+                return pipelineWithPinned();
+            }
+        });
         return strategies;
     }
 
     static PipelineStrategy defaultPipeline() {
         Map<String, CompactionStrategy> steps = new LinkedHashMap<>();
+        steps.put(Strategies.TOOL_OUTPUT_PRUNING, new ToolOutputPruningStrategy(
+                new ToolOutputPruningStrategy.Options(2, 200, 50), new InMemoryToolOutputArchive()));
+        steps.put(Strategies.DUPLICATE_COLLAPSE, new DuplicateCollapseStrategy());
+        steps.put(Strategies.ROLLING_SUMMARY, new RollingSummaryStrategy(new RollingSummaryStrategy.Options(3, 100),
+                new Fixtures.RecordingSummarizer()));
+        steps.put(Strategies.TOKEN_WINDOW, new TokenWindowStrategy());
+        return new PipelineStrategy(steps);
+    }
+
+    /**
+     * The default pipeline, after a step that pins a message.
+     */
+    static PipelineStrategy pipelineWithPinned() {
+        Map<String, CompactionStrategy> steps = new LinkedHashMap<>();
+        steps.put("pinning", Fixtures.pinning("facts of the conversation, " + "kept by the next steps ".repeat(5)));
         steps.put(Strategies.TOOL_OUTPUT_PRUNING, new ToolOutputPruningStrategy(
                 new ToolOutputPruningStrategy.Options(2, 200, 50), new InMemoryToolOutputArchive()));
         steps.put(Strategies.DUPLICATE_COLLAPSE, new DuplicateCollapseStrategy());
@@ -187,7 +209,7 @@ class StrategyPropertiesTest {
     }
 
     static List<String> safetyNets() {
-        return List.of(Strategies.TOKEN_WINDOW, Strategies.PIPELINE);
+        return List.of(Strategies.TOKEN_WINDOW, Strategies.PIPELINE, PIPELINE_WITH_PINNED);
     }
 
     private static ChatMessage latestQuestion(List<ChatMessage> messages) {
