@@ -8,9 +8,11 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.concurrent.ExecutorService;
 
@@ -37,6 +39,7 @@ import dev.langchain4j.mcp.registryclient.model.McpRepository;
 import dev.langchain4j.mcp.registryclient.model.McpServerList;
 import dev.langchain4j.mcp.registryclient.model.McpTransport;
 import io.quarkiverse.langchain4j.deployment.LangChain4jDotNames;
+import io.quarkiverse.langchain4j.deployment.items.MethodRequiringToolApprovalBuildItem;
 import io.quarkiverse.langchain4j.mcp.auth.McpClientAuthProvider;
 import io.quarkiverse.langchain4j.mcp.runtime.McpClientHealthCheck;
 import io.quarkiverse.langchain4j.mcp.runtime.McpClientName;
@@ -47,6 +50,7 @@ import io.quarkiverse.langchain4j.mcp.runtime.McpToolBox;
 import io.quarkiverse.langchain4j.mcp.runtime.config.LocalLaunchParams;
 import io.quarkiverse.langchain4j.mcp.runtime.config.McpBuildTimeConfiguration;
 import io.quarkiverse.langchain4j.mcp.runtime.config.McpClientBuildTimeConfig;
+import io.quarkiverse.langchain4j.mcp.runtime.config.McpToolApproval;
 import io.quarkiverse.langchain4j.mcp.runtime.config.McpTransportType;
 import io.quarkus.arc.deployment.OpenTelemetrySdkBuildItem;
 import io.quarkus.arc.deployment.SyntheticBeanBuildItem;
@@ -234,7 +238,8 @@ public class McpProcessor {
                         .defaultBean()
                         .unremovable()
                         .scope(ApplicationScoped.class)
-                        .createWith(recorder.toolProviderFunction(clients.keySet()));
+                        .createWith(recorder.toolProviderFunction(clients.keySet(),
+                                toolApproval(clients.keySet(), configuredClients)));
                 for (AnnotationInstance qualifier : qualifiers) {
                     configurator.addInjectionPoint(ClassType.create(MCP_CLIENT), qualifier);
                 }
@@ -253,7 +258,7 @@ public class McpProcessor {
                     .defaultBean()
                     .unremovable()
                     .scope(ApplicationScoped.class)
-                    .createWith(recorder.toolProviderFunction(Collections.emptySet()));
+                    .createWith(recorder.toolProviderFunction(Collections.emptySet(), Collections.emptyMap()));
             beanProducer.produce(configurator.done());
         }
     }
@@ -338,6 +343,80 @@ public class McpProcessor {
                 }
             }
         }
+    }
+
+    /**
+     * Tells the validation of tool approval which AI service methods get tools that require approval from their MCP
+     * clients (see {@code quarkus.langchain4j.mcp.<client>.require-approval}), so that a method that cannot return a
+     * suspended invocation, or an AI service that cannot resume one, fails the build.
+     */
+    @BuildStep
+    public void methodsRequiringToolApproval(McpBuildTimeConfiguration mcpBuildTimeConfiguration,
+            Optional<McpConfigFileContentsBuildItem> maybeMcpConfigFileContents,
+            CombinedIndexBuildItem combinedIndex,
+            BuildProducer<MethodRequiringToolApprovalBuildItem> methodsRequiringToolApproval) {
+        if (!mcpBuildTimeConfiguration.enabled()
+                || !mcpBuildTimeConfiguration.generateToolProvider().orElse(true)) {
+            return;
+        }
+        Map<String, McpClientBuildTimeConfig> configuredClients = mcpBuildTimeConfiguration.clients() == null
+                ? Collections.emptyMap()
+                : mcpBuildTimeConfiguration.clients();
+        Set<String> enabledClients = new TreeSet<>();
+        for (Map.Entry<String, McpClientBuildTimeConfig> client : configuredClients.entrySet()) {
+            if (isConfigurableClient(client.getKey()) && client.getValue().enabled()) {
+                enabledClients.add(client.getKey());
+            }
+        }
+        if (maybeMcpConfigFileContents.isPresent()) {
+            for (String name : maybeMcpConfigFileContents.get().getContents().keySet()) {
+                McpClientBuildTimeConfig config = configuredClients.get(name);
+                if (config == null || config.enabled()) {
+                    enabledClients.add(name);
+                }
+            }
+        }
+        Map<String, McpToolApproval> toolApproval = toolApproval(enabledClients, configuredClients);
+        if (toolApproval.isEmpty()) {
+            return;
+        }
+        for (AnnotationInstance instance : combinedIndex.getIndex().getAnnotations(MCP_TOOL_BOX)) {
+            if (instance.target().kind() != AnnotationTarget.Kind.METHOD) {
+                continue;
+            }
+            // without a value, the method gets the tools of all the clients
+            AnnotationValue value = instance.value();
+            String[] names = value == null ? new String[0] : value.asStringArray();
+            String clientRequiringApproval = null;
+            for (String name : names.length == 0 ? toolApproval.keySet() : List.of(names)) {
+                if (toolApproval.containsKey(name)) {
+                    clientRequiringApproval = name;
+                    break;
+                }
+            }
+            if (clientRequiringApproval != null) {
+                methodsRequiringToolApproval.produce(new MethodRequiringToolApprovalBuildItem(instance.target().asMethod(),
+                        "the tools of the MCP client '" + clientRequiringApproval + "' (quarkus.langchain4j.mcp."
+                                + clientRequiringApproval + ".require-approval="
+                                + toolApproval.get(clientRequiringApproval).name().toLowerCase(Locale.ROOT).replace('_', '-')
+                                + ")"));
+            }
+        }
+    }
+
+    /**
+     * The clients whose tools can require approval, among the given ones.
+     */
+    private static Map<String, McpToolApproval> toolApproval(Set<String> clientNames,
+            Map<String, McpClientBuildTimeConfig> configuredClients) {
+        Map<String, McpToolApproval> toolApproval = new TreeMap<>();
+        for (String clientName : clientNames) {
+            McpClientBuildTimeConfig config = configuredClients.get(clientName);
+            if (config != null && config.requireApproval() != McpToolApproval.NONE) {
+                toolApproval.put(clientName, config.requireApproval());
+            }
+        }
+        return toolApproval;
     }
 
     @BuildStep
