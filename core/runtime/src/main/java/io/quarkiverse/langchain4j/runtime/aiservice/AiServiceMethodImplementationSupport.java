@@ -99,6 +99,7 @@ import dev.langchain4j.service.AiServiceTokenStream;
 import dev.langchain4j.service.AiServiceTokenStreamParameters;
 import dev.langchain4j.service.Result;
 import dev.langchain4j.service.TokenStream;
+import dev.langchain4j.service.guardrail.ToolGuardrailService;
 import dev.langchain4j.service.output.ServiceOutputParser;
 import dev.langchain4j.service.tool.AiServiceTool;
 import dev.langchain4j.service.tool.ToolExecution;
@@ -127,6 +128,8 @@ import io.quarkiverse.langchain4j.runtime.aiservice.GuardrailsSupport.OutputGuar
 import io.quarkiverse.langchain4j.runtime.config.AiServiceConfig;
 import io.quarkiverse.langchain4j.runtime.skills.SkillsConfigurator;
 import io.quarkiverse.langchain4j.runtime.tool.QuarkusToolExecutor;
+import io.quarkiverse.langchain4j.runtime.tool.guardrails.InputGuardedToolExecutor;
+import io.quarkiverse.langchain4j.runtime.tool.guardrails.ToolInputGuardrailBridge;
 import io.quarkiverse.langchain4j.runtime.types.TypeSignatureParser;
 import io.quarkiverse.langchain4j.runtime.types.TypeUtil;
 import io.quarkiverse.langchain4j.spi.DefaultMemoryIdProvider;
@@ -827,9 +830,11 @@ public class AiServiceMethodImplementationSupport {
         for (ToolSpecification toolSpecification : toolSpecifications) {
             toolSpecificationsByName.put(toolSpecification.name(), toolSpecification);
         }
-        Map<String, ToolExecutor> invocationToolExecutors = cancelled == null ? toolExecutors : new HashMap<>();
+        Map<String, ToolExecutor> invocationToolExecutors = new HashMap<>(toolExecutors);
         // what the tool call policy decides with: whether a tool requires approval, and where it comes from
         Map<String, AiServiceTool> tools = new HashMap<>();
+        // the tool input guardrails run before the policy and the approval, as the ones of LangChain4j do
+        Map<String, ToolGuardrailService.ToolKey> toolGuardrailKeys = new HashMap<>();
         for (Map.Entry<String, ToolExecutor> toolExecutor : toolExecutors.entrySet()) {
             String toolName = toolExecutor.getKey();
             if (toolExecutor.getValue() instanceof QuarkusToolExecutor quarkusToolExecutor) {
@@ -845,11 +850,19 @@ public class AiServiceMethodImplementationSupport {
                 tool = ToolApprovalSupport.aiServiceTool(toolSpecification, toolExecutor.getValue(),
                         toolReturnBehaviors.get(toolName));
             }
-            if (cancelled != null) {
-                ToolExecutor cancellableToolExecutor = new CancellableToolExecutor(toolExecutor.getValue(), cancelled);
-                invocationToolExecutors.put(toolName, cancellableToolExecutor);
-                tool = tool.toBuilder().toolExecutor(cancellableToolExecutor).build();
+            ToolExecutor invocationToolExecutor = toolExecutor.getValue();
+            if (invocationToolExecutor instanceof QuarkusToolExecutor quarkusToolExecutor
+                    && ToolInputGuardrailBridge.hasInputGuardrails(quarkusToolExecutor.getMethodCreateInfo())) {
+                // the input guardrails of the tool run with the key, so its executor runs the tool without them
+                invocationToolExecutor = new InputGuardedToolExecutor(quarkusToolExecutor);
+                tool = tool.toBuilder().toolExecutor(invocationToolExecutor).build();
             }
+            toolGuardrailKeys.put(toolName, ToolInputGuardrailBridge.INSTANCE.bind(tool));
+            if (cancelled != null) {
+                invocationToolExecutor = new CancellableToolExecutor(invocationToolExecutor, cancelled);
+                tool = tool.toBuilder().toolExecutor(invocationToolExecutor).build();
+            }
+            invocationToolExecutors.put(toolName, invocationToolExecutor);
             tools.put(toolName, tool);
         }
         List<ToolProvider> dynamicToolProviders = new ArrayList<>();
@@ -866,6 +879,8 @@ public class AiServiceMethodImplementationSupport {
                 .returnBehaviors(toolReturnBehaviors)
                 .dynamicToolProviders(dynamicToolProviders)
                 .tools(tools)
+                .toolGuardrailService(ToolInputGuardrailBridge.INSTANCE)
+                .toolGuardrailKeys(toolGuardrailKeys)
                 // names the method in a suspension, so that a resume continues it
                 .methodKey(ToolApprovalSupport.methodKey(methodCreateInfo))
                 .build();
