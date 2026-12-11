@@ -3,6 +3,7 @@ package io.quarkiverse.langchain4j.runtime.aiservice;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 import jakarta.enterprise.inject.spi.CDI;
 
@@ -142,6 +143,7 @@ public class GuardrailsSupport {
     private static class ChatResponseAccumulator {
         private final StringBuilder stringBuilder;
         private ChatResponseMetadata metadata;
+        private ChatEvent suspension;
 
         ChatResponseAccumulator() {
             this.stringBuilder = new StringBuilder();
@@ -150,7 +152,14 @@ public class GuardrailsSupport {
 
     }
 
-    public static Multi<ChatEvent.AccumulatedResponseEvent> accumulate(Multi<ChatEvent> upstream,
+    /**
+     * Accumulates the partial responses of a stream into what the output guardrails are applied to.
+     * <p>
+     * A stream that ends with tool calls to approve has no response to guard yet: the
+     * {@link ChatEvent.ToolApprovalRequestedEvent} is passed on as it is, as a blocking method returns its suspended
+     * result before the output guardrails. The guardrails are applied to the response of the resumed invocation.
+     */
+    public static Multi<ChatEvent> accumulate(Multi<ChatEvent> upstream,
             AiServiceMethodCreateInfo methodCreateInfo) {
         OutputTokenAccumulator accumulator;
         synchronized (AiServiceMethodImplementationSupport.class) {
@@ -171,9 +180,14 @@ public class GuardrailsSupport {
                                     chatResponseAccumulator.metadata = ((ChatEvent.ChatCompletedEvent) chatEvent)
                                             .getChatResponse().metadata();
                                 }
+                                if (chatEvent
+                                        .getEventType() == ChatEventType.ToolApprovalRequested) {
+                                    chatResponseAccumulator.suspension = chatEvent;
+                                }
                             })
-                            .map(acc -> new AccumulatedResponseEvent(
-                                    acc.stringBuilder.toString(), acc.metadata))
+                            .map(acc -> acc.suspension != null ? acc.suspension
+                                    : new AccumulatedResponseEvent(
+                                            acc.stringBuilder.toString(), acc.metadata))
                             .toMulti();
                 }
                 try {
@@ -191,16 +205,32 @@ public class GuardrailsSupport {
         }
         var actual = accumulator;
         AtomicReference<ChatResponseMetadata> metadataAtomicReference = new AtomicReference<>();
-        return upstream.invoke(it -> {
+        AtomicReference<ChatEvent> suspension = new AtomicReference<>();
+        Multi<ChatEvent> accumulated = upstream.invoke(it -> {
             if (it.getEventType() == ChatEvent.ChatEventType.Completed) {
                 metadataAtomicReference.set(((ChatEvent.ChatCompletedEvent) it)
                         .getChatResponse().metadata());
+            }
+            if (it.getEventType() == ChatEvent.ChatEventType.ToolApprovalRequested) {
+                suspension.set(it);
             }
         }).filter(it -> it.getEventType() == ChatEvent.ChatEventType.PartialResponse)
                 .map(it -> ((ChatEvent.PartialResponseEvent) it).getChunk())
                 .plug(actual::accumulate)
                 .map(s -> new ChatEvent.AccumulatedResponseEvent(s,
                         Optional.ofNullable(metadataAtomicReference.get()).orElse(ChatResponseMetadata.builder().build())));
+        // the tool calls to approve end the stream, after what the accumulator still had to emit
+        Multi<ChatEvent> suspensionAtTheEnd = Multi.createFrom().deferred(new Supplier<Multi<? extends ChatEvent>>() {
+            @Override
+            public Multi<? extends ChatEvent> get() {
+                ChatEvent event = suspension.getAndSet(null);
+                if (event == null) {
+                    return Multi.createFrom().empty();
+                }
+                return Multi.createFrom().item(event);
+            }
+        });
+        return Multi.createBy().concatenating().streams(accumulated, suspensionAtTheEnd);
 
     }
 }

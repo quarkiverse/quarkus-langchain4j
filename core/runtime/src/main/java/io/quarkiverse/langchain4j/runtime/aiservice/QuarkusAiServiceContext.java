@@ -18,6 +18,8 @@ import dev.langchain4j.model.image.ImageModel;
 import dev.langchain4j.service.AiServiceContext;
 import dev.langchain4j.service.tool.ToolProvider;
 import dev.langchain4j.service.tool.ToolService;
+import dev.langchain4j.service.tool.policy.ToolCallApprover;
+import dev.langchain4j.service.tool.policy.ToolCallPolicy;
 import dev.langchain4j.service.tool.search.ToolSearchService;
 import dev.langchain4j.service.tool.search.ToolSearchStrategy;
 import io.quarkiverse.langchain4j.ModelName;
@@ -42,6 +44,10 @@ public class QuarkusAiServiceContext extends AiServiceContext {
     public DefaultMemoryIdProvider defaultMemoryIdProvider;
     public ChatMemoryFlushStrategy chatMemoryFlushStrategy = ChatMemoryFlushStrategy.DEFERRED;
     public ToolSearchService toolSearchService;
+    /**
+     * The tool call policy of the application, which decides about the tool calls before they run, or {@code null}.
+     */
+    private ToolCallPolicy toolCallPolicy;
     public List<String> classLevelSkillNames;
 
     private boolean hasChatMemoryProvider;
@@ -94,6 +100,35 @@ public class QuarkusAiServiceContext extends AiServiceContext {
      * {@code ChatMemoryService} cannot resolve, leading to a {@link NullPointerException} when the service is
      * invoked inside an active request scope.
      */
+    public void toolCallPolicy(ToolCallPolicy toolCallPolicy) {
+        this.toolCallPolicy = toolCallPolicy;
+        this.toolService.toolCallPolicy(toolCallPolicy);
+    }
+
+    public void toolCallApprover(ToolCallApprover toolCallApprover) {
+        this.toolService.toolCallApprover(toolCallApprover);
+    }
+
+    public boolean hasToolCallPolicy() {
+        return toolCallPolicy != null;
+    }
+
+    public ToolCallPolicy toolCallPolicy() {
+        return toolCallPolicy;
+    }
+
+    /**
+     * Tells the {@link ToolService} that an invocation of this AI service can suspend, because one of its {@code @Tool}
+     * methods requires approval.
+     * <p>
+     * The {@link ToolService} otherwise only knows the tools that are registered on it as {@code AiServiceTool}s, which
+     * the tools of a Quarkus AI service are not (the ones of a {@code @ToolBox} are not even tools of the service).
+     * What a method needs to suspend was validated when the application was built.
+     */
+    public void suspendForMarkedTools() {
+        toolService.toolApprovalEnabled(true);
+    }
+
     public boolean hasChatMemoryProvider() {
         return hasChatMemoryProvider;
     }

@@ -16,6 +16,7 @@ import dev.langchain4j.rag.content.Content;
 import dev.langchain4j.service.TokenStream;
 import dev.langchain4j.service.tool.BeforeToolExecution;
 import dev.langchain4j.service.tool.ToolExecution;
+import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
 import io.opentelemetry.context.Scope;
 
 /**
@@ -23,7 +24,8 @@ import io.opentelemetry.context.Scope;
  * response to the span, which records it as the result when configured to.
  * <p>
  * Every call is forwarded to the delegate as it is made, so the delegate's own validation of how often each handler is
- * set still applies. The completion and error handlers are wrapped to end the span. {@link #ignoreErrors()} is turned
+ * set still applies. The completion, tool approval and error handlers are wrapped to end the span. {@link #ignoreErrors()} is
+ * turned
  * into an error handler that only ends the span, so errors stay ignored for the caller but are still recorded. When the
  * caller sets no completion handler, one is added at {@link #start()}. The contexts handed to the partial handlers carry
  * a {@link StreamingHandle} that also ends the span when the caller cancels through it.
@@ -136,6 +138,25 @@ final class SpanEndingTokenStream implements TokenStream {
                     completeResponseHandler.accept(response);
                 } finally {
                     span.onFinalResponse(response);
+                    span.completeStream();
+                }
+            }
+        });
+        return this;
+    }
+
+    /**
+     * A stream that suspends for tool approval calls this handler instead of the completion handler, so it ends the
+     * span as well. There is no final response to record.
+     */
+    @Override
+    public TokenStream onToolApprovalRequested(Consumer<ToolApprovalRequest> toolApprovalRequestedHandler) {
+        delegate.onToolApprovalRequested(new Consumer<ToolApprovalRequest>() {
+            @Override
+            public void accept(ToolApprovalRequest toolApprovalRequest) {
+                try {
+                    toolApprovalRequestedHandler.accept(toolApprovalRequest);
+                } finally {
                     span.completeStream();
                 }
             }
