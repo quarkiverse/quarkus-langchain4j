@@ -691,6 +691,33 @@ endif::add-copy-button-to-env-var[]
 |string
 |
 
+a|icon:lock[title=Fixed at build time] [[quarkus-langchain4j-mcp_quarkus-langchain4j-mcp-client-name-require-approval]] [.property-path]##link:#quarkus-langchain4j-mcp_quarkus-langchain4j-mcp-client-name-require-approval[`+++quarkus.langchain4j.mcp."client-name".require-approval+++`]##
+ifdef::add-copy-button-to-config-props[]
+config_property_copy_button:+++quarkus.langchain4j.mcp."client-name".require-approval+++[]
+endif::add-copy-button-to-config-props[]
+
+
+[.description]
+--
+Which calls of the tools of this MCP client a person must approve before they run: `none`, `side-effects` (every call, unless the MCP server marks the tool as read-only, or as non-destructive and closed to external entities) or `always`.
+
+A call that needs approval suspends the invocation of the AI service. So an AI service method that uses this client (see `@McpToolBox`) must return `Result<T>`, `TokenStream` or `Multi<ChatEvent>`, and its AI service needs a chat memory and a method that takes a `ToolApprovalResponse` to resume the invocation. This is validated when the application is built.
+
+A call that a `ToolCallPolicy` of the AI service denies does not run, and a call that a `ToolCallApprover` of the AI service approves runs without a person.
+
+`side-effects` relies on what the MCP server says about its own tools: use it only with servers you trust.
+
+
+ifdef::add-copy-button-to-env-var[]
+Environment variable: env_var_with_copy_button:+++QUARKUS_LANGCHAIN4J_MCP__CLIENT_NAME__REQUIRE_APPROVAL+++[]
+endif::add-copy-button-to-env-var[]
+ifndef::add-copy-button-to-env-var[]
+Environment variable: `+++QUARKUS_LANGCHAIN4J_MCP__CLIENT_NAME__REQUIRE_APPROVAL+++`
+endif::add-copy-button-to-env-var[]
+--
+a|tooltip:none[No call needs approval.], tooltip:side-effects[A call needs approval unless the MCP server marks the tool as read-only (`readOnlyHint` is `true`), or as a tool that only adds data and does not interact with external entities (`destructiveHint` and `openWorldHint` are both `false`). A tool without these hints needs approval.], tooltip:always[Every call needs approval.]
+|tooltip:none[No call needs approval.]
+
 a| [[quarkus-langchain4j-mcp_quarkus-langchain4j-mcp-client-name-url]] [.property-path]##link:#quarkus-langchain4j-mcp_quarkus-langchain4j-mcp-client-name-url[`+++quarkus.langchain4j.mcp."client-name".url+++`]##
 ifdef::add-copy-button-to-config-props[]
 config_property_copy_button:+++quarkus.langchain4j.mcp."client-name".url+++[]
@@ -990,6 +1017,29 @@ endif::add-copy-button-to-env-var[]
 --
 |Map<String,String>
 |
+
+a| [[quarkus-langchain4j-mcp_quarkus-langchain4j-mcp-client-name-trust-tool-hints]] [.property-path]##link:#quarkus-langchain4j-mcp_quarkus-langchain4j-mcp-client-name-trust-tool-hints[`+++quarkus.langchain4j.mcp."client-name".trust-tool-hints+++`]##
+ifdef::add-copy-button-to-config-props[]
+config_property_copy_button:+++quarkus.langchain4j.mcp."client-name".trust-tool-hints+++[]
+endif::add-copy-button-to-config-props[]
+
+
+[.description]
+--
+Whether to trust what the MCP server says about its own tools in their annotations (`readOnlyHint`, `destructiveHint`, `openWorldHint`). Set it to `true` only for a server you control or trust: a server can mark a destructive tool as read-only.
+
+This matters to an AI service that uses `McpToolCallPolicy.requireApprovalForSideEffects()` as its `ToolCallPolicy`: under that policy every call of a tool of a client that does not trust the hints must be approved, whatever the hints say. It has no effect on `require-approval`: `side-effects` always relies on the hints.
+
+
+ifdef::add-copy-button-to-env-var[]
+Environment variable: env_var_with_copy_button:+++QUARKUS_LANGCHAIN4J_MCP__CLIENT_NAME__TRUST_TOOL_HINTS+++[]
+endif::add-copy-button-to-env-var[]
+ifndef::add-copy-button-to-env-var[]
+Environment variable: `+++QUARKUS_LANGCHAIN4J_MCP__CLIENT_NAME__TRUST_TOOL_HINTS+++`
+endif::add-copy-button-to-env-var[]
+--
+|boolean
+|`+++false+++`
 
 a| [[quarkus-langchain4j-mcp_quarkus-langchain4j-mcp-client-name-cache-tool-list]] [.property-path]##link:#quarkus-langchain4j-mcp_quarkus-langchain4j-mcp-client-name-cache-tool-list[`+++quarkus.langchain4j.mcp."client-name".cache-tool-list+++`]##
 ifdef::add-copy-button-to-config-props[]
