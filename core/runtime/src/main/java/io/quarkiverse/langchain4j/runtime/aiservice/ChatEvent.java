@@ -8,6 +8,7 @@ import dev.langchain4j.model.chat.response.ChatResponseMetadata;
 import dev.langchain4j.model.chat.response.PartialToolCall;
 import dev.langchain4j.rag.content.Content;
 import dev.langchain4j.service.tool.ToolExecution;
+import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
 
 /**
  * Base class for chat-related events that occur during AI service interactions.
@@ -44,6 +45,11 @@ public class ChatEvent {
          * Indicates that a tool has been executed during the chat conversation.
          */
         ToolExecuted,
+        /**
+         * Indicates that the invocation suspended because tool calls wait for approval: it is the last event of the
+         * stream, instead of {@link #Completed}.
+         */
+        ToolApprovalRequested,
         /**
          * Indicates that a tool is about to be executed during the chat conversation.
          */
@@ -120,6 +126,27 @@ public class ChatEvent {
          */
         public ChatResponse getChatResponse() {
             return chatResponse;
+        }
+    }
+
+    /**
+     * Event emitted when the invocation suspends because tool calls of the model must be approved before they run.
+     * It ends the stream: no {@link ChatCompletedEvent} follows. The application resumes the invocation with the
+     * method of the AI service that takes a {@code ToolApprovalResponse}.
+     */
+    public static class ToolApprovalRequestedEvent extends ChatEvent {
+        private final ToolApprovalRequest toolApprovalRequest;
+
+        public ToolApprovalRequestedEvent(ToolApprovalRequest toolApprovalRequest) {
+            super(ChatEventType.ToolApprovalRequested);
+            this.toolApprovalRequest = toolApprovalRequest;
+        }
+
+        /**
+         * Returns the tool calls of the model's response, and which of them wait for approval.
+         */
+        public ToolApprovalRequest getToolApprovalRequest() {
+            return toolApprovalRequest;
         }
     }
 

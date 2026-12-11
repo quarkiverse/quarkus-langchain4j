@@ -36,6 +36,9 @@ import dev.langchain4j.service.guardrail.OutputGuardrails;
 import dev.langchain4j.service.tool.ToolErrorContext;
 import dev.langchain4j.service.tool.ToolErrorHandlerResult;
 import dev.langchain4j.service.tool.ToolProvider;
+import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
+import dev.langchain4j.service.tool.policy.ToolCallApprover;
+import dev.langchain4j.service.tool.policy.ToolCallPolicy;
 import dev.langchain4j.service.tool.search.ToolSearchStrategy;
 import dev.langchain4j.web.search.WebSearchEngine;
 import dev.langchain4j.web.search.WebSearchTool;
@@ -181,6 +184,17 @@ public class LangChain4jDotNames {
     public static final DotName TOOL_PROVIDER = DotName.createSimple(ToolProvider.class);
     public static final DotName TOOL_SEARCH_STRATEGY = DotName
             .createSimple(ToolSearchStrategy.class);
+    public static final DotName TOOL_CALL_POLICY = DotName.createSimple(ToolCallPolicy.class);
+    static final DotName BEAN_IF_EXISTS_TOOL_CALL_POLICY_SUPPLIER = DotName.createSimple(
+            RegisterAiService.BeanIfExistsToolCallPolicySupplier.class);
+    static final DotName NO_TOOL_CALL_POLICY_SUPPLIER = DotName.createSimple(
+            RegisterAiService.NoToolCallPolicySupplier.class);
+    public static final DotName TOOL_CALL_APPROVER = DotName.createSimple(ToolCallApprover.class);
+    static final DotName BEAN_IF_EXISTS_TOOL_CALL_APPROVER_SUPPLIER = DotName.createSimple(
+            RegisterAiService.BeanIfExistsToolCallApproverSupplier.class);
+    static final DotName NO_TOOL_CALL_APPROVER_SUPPLIER = DotName.createSimple(
+            RegisterAiService.NoToolCallApproverSupplier.class);
+    static final DotName TOOL_APPROVAL_RESPONSE = DotName.createSimple(ToolApprovalResponse.class);
     // Using the class name to keep the McpToolBox annotation in the mcp module
     public static final DotName MCP_TOOLBOX = DotName.createSimple("io.quarkiverse.langchain4j.mcp.runtime.McpToolBox");
     public static final DotName CHAT_EVENT = DotName.createSimple(ChatEvent.class);

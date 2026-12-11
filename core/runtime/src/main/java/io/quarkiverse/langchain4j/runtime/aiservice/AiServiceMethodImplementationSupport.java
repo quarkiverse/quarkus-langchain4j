@@ -62,7 +62,6 @@ import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.data.message.VideoContent;
 import dev.langchain4j.data.pdf.PdfFile;
 import dev.langchain4j.data.video.Video;
-import dev.langchain4j.exception.UnsupportedFeatureException;
 import dev.langchain4j.guardrail.ChatExecutor;
 import dev.langchain4j.guardrail.GuardrailRequestParams;
 import dev.langchain4j.invocation.InvocationContext;
@@ -102,6 +101,7 @@ import dev.langchain4j.service.Result;
 import dev.langchain4j.service.TokenStream;
 import dev.langchain4j.service.V;
 import dev.langchain4j.service.output.ServiceOutputParser;
+import dev.langchain4j.service.tool.AiServiceTool;
 import dev.langchain4j.service.tool.ToolExecution;
 import dev.langchain4j.service.tool.ToolExecutor;
 import dev.langchain4j.service.tool.ToolProvider;
@@ -110,6 +110,9 @@ import dev.langchain4j.service.tool.ToolProviderResult;
 import dev.langchain4j.service.tool.ToolService;
 import dev.langchain4j.service.tool.ToolServiceContext;
 import dev.langchain4j.service.tool.ToolServiceResult;
+import dev.langchain4j.service.tool.policy.ToolApprovalMarker;
+import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
+import dev.langchain4j.service.tool.policy.ToolCallPolicyUtils;
 import dev.langchain4j.spi.ServiceHelper;
 import io.quarkiverse.langchain4j.AudioUrl;
 import io.quarkiverse.langchain4j.ImageUrl;
@@ -200,7 +203,7 @@ public class AiServiceMethodImplementationSupport {
                 .modelProvider(modelProvider)
                 .methodArguments((methodArgs != null) ? Arrays.asList(methodArgs) : List.of())
                 .chatMemoryId(
-                        memoryId(createInfo, methodArgs, context.hasChatMemoryProvider(), context.defaultMemoryIdProvider))
+                        memoryId(context, createInfo, methodArgs))
                 .invocationParameters(findInvocationParams(methodArgs))
                 .managedParameters(LangChain4jManaged.current())
                 .defaultRequestParameters(defaultRequestParameters)
@@ -241,6 +244,21 @@ public class AiServiceMethodImplementationSupport {
 
     private static Object doImplement0(AiServiceMethodCreateInfo methodCreateInfo, InvocationContext invocationContext,
             QuarkusAiServiceContext context) {
+        ToolApprovalSupport.Resume resume = new ToolApprovalSupport.Resume();
+        try {
+            return doImplement1(methodCreateInfo, invocationContext, context, resume);
+        } catch (Throwable failure) {
+            if (resume.suspendedAiMessage != null && !(failure instanceof VirtualMachineError)) {
+                // the suspension is off, and the messages of a failed invocation are not committed: no call of the
+                // resumed reply may stay without a result in the chat memory
+                ToolApprovalMarker.storeMissingResults(resume.chatMemory, resume.suspendedAiMessage, failure);
+            }
+            throw failure;
+        }
+    }
+
+    private static Object doImplement1(AiServiceMethodCreateInfo methodCreateInfo, InvocationContext invocationContext,
+            QuarkusAiServiceContext context, ToolApprovalSupport.Resume resume) {
         boolean isRunningOnWorkerThread = !Context.isOnEventLoopThread();
         Object[] methodArgs = invocationContext.methodArguments().toArray(Object[]::new);
         Object memoryId = invocationContext.chatMemoryId();
@@ -258,16 +276,51 @@ public class AiServiceMethodImplementationSupport {
         CommittableChatMemory committableChatMemory = determineCommittableChatMemory(chatMemory,
                 context.chatMemoryFlushStrategy);
 
-        Optional<SystemMessage> systemMessage = prepareSystemMessage(methodCreateInfo, methodArgs, context, memoryId,
-                committableChatMemory, invocationContext);
+        // a resume method takes a ToolApprovalResponse instead of a user message: it continues the conversation that
+        // the chat memory holds, from the reply whose tool calls waited for approval
+        ToolApprovalResponse toolApprovalResponse = ToolApprovalSupport.toolApprovalResponse(methodArgs);
+        boolean resuming = toolApprovalResponse != null;
+        // A resumed invocation continues the method that suspended: the resume method only says how the result is
+        // returned (blocking or streamed) and brings the arguments that are not kept with a suspension. The tools, the
+        // response format, the output guardrails and the response augmenter are the ones of the method that suspended.
+        if (resuming) {
+            ToolApprovalSupport.ensureCanResume(methodCreateInfo, chatMemory);
+        }
+        final AiServiceMethodCreateInfo continuedMethod = resuming
+                ? ToolApprovalSupport.suspendedMethod(context, methodCreateInfo, toolApprovalResponse)
+                : methodCreateInfo;
+        ToolApprovalSupport.ensureSameContent(methodCreateInfo, continuedMethod);
+
+        Optional<SystemMessage> systemMessage = resuming ? Optional.empty()
+                : prepareSystemMessage(methodCreateInfo, methodArgs, context, memoryId,
+                        committableChatMemory, invocationContext);
 
         boolean supportsJsonSchema = supportsJsonSchema(context, methodCreateInfo, methodArgs);
 
-        PreparedUserMessage preparedUserMessage = prepareUserMessage(context, methodCreateInfo, methodArgs, memoryId,
-                supportsJsonSchema);
-        UserMessage userMessage = preparedUserMessage.userMessage();
-        String userMessageTemplate = preparedUserMessage.template();
-        Map<String, Object> templateVariables = preparedUserMessage.variables();
+        UserMessage userMessage;
+        String userMessageTemplate;
+        Map<String, Object> templateVariables;
+        // a small memory window can have dropped the user message of a resumed conversation
+        boolean userMessageDropped = false;
+        if (resuming) {
+            // a resume has no user message of its own: the invocation continues with the one of the suspended method
+            userMessage = UserMessage.findLast(committableChatMemory.messages()).orElse(null);
+            if (userMessage == null) {
+                // The invocation is resumed all the same, as nothing else could take the suspension off the
+                // conversation. What asks for the user message, such as a tool provider, gets an empty one. It is
+                // neither sent to the model nor added to the chat memory: a resume continues with what the memory holds.
+                userMessageDropped = true;
+                userMessage = UserMessage.from("");
+            }
+            userMessageTemplate = continuedMethod.getUserMessageTemplate();
+            templateVariables = Map.of();
+        } else {
+            PreparedUserMessage preparedUserMessage = prepareUserMessage(context, methodCreateInfo, methodArgs, memoryId,
+                    supportsJsonSchema);
+            userMessage = preparedUserMessage.userMessage();
+            userMessageTemplate = preparedUserMessage.template();
+            templateVariables = preparedUserMessage.variables();
+        }
 
         Type returnType = methodCreateInfo.getReturnType();
         boolean isMulti = TypeUtil.isMultiOrFlowPublisher(returnType);
@@ -281,24 +334,28 @@ public class AiServiceMethodImplementationSupport {
         }
 
         // New firing
-        context.eventListenerRegistrar.fireEvent(
-                AiServiceStartedEvent.builder()
-                        .invocationContext(invocationContext)
-                        .systemMessage(systemMessage)
-                        .userMessage(userMessage)
-                        .build());
+        if (!userMessageDropped) {
+            context.eventListenerRegistrar.fireEvent(
+                    AiServiceStartedEvent.builder()
+                            .invocationContext(invocationContext)
+                            .systemMessage(systemMessage)
+                            .userMessage(userMessage)
+                            .build());
+        }
 
-        boolean needsMemorySeed = needsMemorySeed(context, memoryId); // we need to know figure this out before we add
-                                                                      // the system and user message
+        boolean needsMemorySeed = !resuming && needsMemorySeed(context, memoryId); // we need to know figure this out before we add
+        // the system and user message
 
-        boolean hasMethodSpecificTools = methodCreateInfo.getToolClassInfo() != null
-                && !methodCreateInfo.getToolClassInfo().isEmpty();
-        List<ToolSpecification> toolSpecifications = hasMethodSpecificTools ? methodCreateInfo.getToolSpecifications()
+        boolean hasMethodSpecificTools = continuedMethod.getToolClassInfo() != null
+                && !continuedMethod.getToolClassInfo().isEmpty();
+        List<ToolSpecification> toolSpecifications = hasMethodSpecificTools ? continuedMethod.getToolSpecifications()
                 : context.toolService.toolSpecifications();
-        Map<String, ToolExecutor> toolExecutors = hasMethodSpecificTools ? methodCreateInfo.getToolExecutors()
+        Map<String, ToolExecutor> toolExecutors = hasMethodSpecificTools ? continuedMethod.getToolExecutors()
                 : context.toolService.toolExecutors();
         // the dynamic tool providers add to it from the thread that runs the tool loop
         Map<String, ReturnBehavior> toolReturnBehaviors = new ConcurrentHashMap<>();
+        // the tools as their tool providers described them: they say whether a tool requires approval
+        Map<String, AiServiceTool> providedTools = new HashMap<>();
 
         toolSpecifications = toolSpecifications != null ? new ArrayList<>(toolSpecifications) : new ArrayList<>();
         toolExecutors = toolExecutors != null ? new HashMap<>(toolExecutors) : new HashMap<>();
@@ -308,9 +365,12 @@ public class AiServiceMethodImplementationSupport {
                 continue;
             }
             ToolProviderRequest request = new QuarkusToolProviderRequest(invocationContext, userMessage,
-                    methodCreateInfo.getMcpClientNames());
+                    continuedMethod.getMcpClientNames());
             ToolProviderResult result = toolProvider.provideTools(request);
-            result.aiServiceTools().stream().forEach(tool -> toolReturnBehaviors.put(tool.name(), tool.returnBehavior()));
+            for (AiServiceTool tool : result.aiServiceTools()) {
+                toolReturnBehaviors.put(tool.name(), tool.returnBehavior());
+                providedTools.put(tool.name(), tool);
+            }
             for (ToolSpecification specification : result.tools().keySet()) {
                 toolSpecifications.add(specification);
                 toolExecutors.put(specification.name(), result.tools().get(specification));
@@ -318,7 +378,7 @@ public class AiServiceMethodImplementationSupport {
         }
 
         // @Skills annotation support — resolve per-method or class-level skills
-        List<String> effectiveSkillNames = methodCreateInfo.getSkillNames();
+        List<String> effectiveSkillNames = continuedMethod.getSkillNames();
         if (effectiveSkillNames == null && context instanceof QuarkusAiServiceContext) {
             effectiveSkillNames = ((QuarkusAiServiceContext) context).classLevelSkillNames;
         }
@@ -326,7 +386,7 @@ public class AiServiceMethodImplementationSupport {
         if (effectiveSkillNames != null) {
             SkillsConfigurator configurator = Arc.container().select(SkillsConfigurator.class).get();
             ToolProviderRequest skillsRequest = new QuarkusToolProviderRequest(invocationContext, userMessage,
-                    methodCreateInfo.getMcpClientNames());
+                    continuedMethod.getMcpClientNames());
             ToolProviderResult skillsResult = configurator.createToolProvider(effectiveSkillNames)
                     .provideTools(skillsRequest);
             for (ToolSpecification spec : skillsResult.tools().keySet()) {
@@ -339,8 +399,25 @@ public class AiServiceMethodImplementationSupport {
         // the user message before RAG augmentation; it is what gets stored in the chat memory when
         // AiServices.storeRetrievedContentInChatMemory(false) was requested
         UserMessage originalUserMessage = userMessage;
+
+        // Whether a tool call of this invocation can need a decision before it runs. The calls are then decided by
+        // the upstream ToolService (tool call policy and tools that require approval), round by round.
+        boolean toolsRequireApproval = ToolApprovalSupport.anyRequiresApproval(toolExecutors);
+        boolean providedToolsRequireApproval = ToolApprovalSupport.anyRequiresApproval(providedTools.values());
+        // The tools of a tool provider are only known now. When one of them requires approval and the method cannot
+        // return a suspension, the ToolService fails the round of such a call.
+        if (toolsRequireApproval || (providedToolsRequireApproval && chatMemory != null
+                && ToolApprovalSupport.canReturnSuspension(methodCreateInfo.getReturnType()))) {
+            context.suspendForMarkedTools();
+        }
+        boolean toolApprovalActive = toolsRequireApproval || context.hasToolCallPolicy() || providedToolsRequireApproval;
+        if (toolApprovalActive && !resuming && chatMemory != null) {
+            // a new message while tool calls wait for approval: fails before anything else sees the message
+            ToolApprovalMarker.ensureNoSuspendedRound(committableChatMemory.messages(), memoryId);
+        }
+
         AugmentationResult augmentationResult = null;
-        if (context.retrievalAugmentor != null) {
+        if (context.retrievalAugmentor != null && !resuming) {
             Metadata metadata = Metadata.builder()
                     .chatMessage(userMessage)
                     .systemMessage(systemMessage.orElse(null))
@@ -374,11 +451,15 @@ public class AiServiceMethodImplementationSupport {
                 .build();
         var outputGuardrailParams = guardrailParams.toBuilder().chatMemory(committableChatMemory).build();
 
-        userMessage = GuardrailsSupport.executeInputGuardrails(guardrailService, userMessage, methodCreateInfo,
-                guardrailParams);
+        if (!resuming) {
+            userMessage = GuardrailsSupport.executeInputGuardrails(guardrailService, userMessage, methodCreateInfo,
+                    guardrailParams);
+        }
 
         List<ChatMessage> messagesToSend;
-        if (context.hasChatMemory()) {
+        if (resuming) {
+            messagesToSend = committableChatMemory.messages();
+        } else if (context.hasChatMemory()) {
             // with storeRetrievedContentInChatMemory(false) the memory keeps the user message as it was before RAG
             // augmentation, while the model is still sent the augmented one (mirrors upstream DefaultAiServices)
             ChatMessage userMessageToStore = (augmentationResult != null && !context.storeRetrievedContentInChatMemory)
@@ -414,16 +495,26 @@ public class AiServiceMethodImplementationSupport {
             // NOTE - only the quarkus-specific output guardrails aren't implemented using a
             // TokenStream
             // Upstream supports it
-            committableChatMemory.commit(); // for streaming cases, we really have to commit because all alternatives
-                                            // are worse
+            if (!resuming) {
+                committableChatMemory.commit(); // for streaming cases, we really have to commit because all alternatives
+                                                // are worse
+            }
+            // the token stream decides about the tool calls itself, and runs a suspended round as it was decided
+            ToolServiceContext tokenStreamToolServiceContext = createToolServiceContext(context, continuedMethod,
+                    invocationContext, originalUserMessage, messagesToSend, toolSpecifications, toolExecutors,
+                    toolReturnBehaviors, providedTools, null);
+            if (resuming) {
+                prepareStreamedResume(context, toolApprovalResponse, tokenStreamToolServiceContext, messagesToSend,
+                        memoryId);
+            }
             var aiServiceTokenStreamParams = tokenStreamParameters(context, invocationContext, messagesToSend,
-                    createToolServiceContext(context, methodCreateInfo, invocationContext, originalUserMessage,
-                            messagesToSend, toolSpecifications, toolExecutors, toolReturnBehaviors, null),
+                    tokenStreamToolServiceContext,
                     augmentationResult,
                     new ToolExecutionDispatchingStreamingChatModel(
                             context.effectiveStreamingChatModel(methodCreateInfo, methodArgs), context, methodCreateInfo,
                             toolExecutors, null, false, null))
-                    .methodKey(methodCreateInfo)
+                    .toolApprovalResponse(toolApprovalResponse)
+                    .methodKey(continuedMethod)
                     .commonGuardrailParams(outputGuardrailParams)
                     .build();
             return new AiServiceTokenStream(aiServiceTokenStreamParams);
@@ -433,43 +524,52 @@ public class AiServiceMethodImplementationSupport {
         var actualUserMessage = userMessage;
 
         if (isMulti) {
-            committableChatMemory.commit(); // for streaming cases, we really have to commit because all alternatives
-                                            // are worse
-            var hasUpstreamGuardrails = methodCreateInfo.getOutputGuardrails().hasGuardrails();
+            if (!resuming) {
+                committableChatMemory.commit(); // for streaming cases, we really have to commit because all alternatives
+                                                // are worse
+            }
+            var hasUpstreamGuardrails = continuedMethod.getOutputGuardrails().hasGuardrails();
             List<ToolSpecification> invocationToolSpecifications = toolSpecifications;
             Map<String, ToolExecutor> invocationToolExecutors = toolExecutors;
             Multi<?> stream = new TokenStreamMulti(context, invocationContext, methodCreateInfo, methodArgs,
                     invocationToolExecutors, augmentationResult != null,
-                    // the dynamic tool providers are re-evaluated where the tools are executed, and may block
-                    methodCreateInfo.isSwitchToWorkerThreadForToolExecution() || context.hasDynamicToolProvider(),
+                    // the dynamic tool providers are re-evaluated where the tools are executed, and may block,
+                    // and so may the tool call policy and the chat memory when a suspension is taken off
+                    continuedMethod.isSwitchToWorkerThreadForToolExecution() || context.hasDynamicToolProvider()
+                            || toolApprovalActive,
                     isRunningOnWorkerThread,
                     new TokenStreamMulti.TokenStreamFactory() {
                         @Override
                         public TokenStream create(ToolExecutionDispatchingStreamingChatModel streamingChatModel,
                                 AtomicBoolean cancelled) {
+                            ToolServiceContext toolServiceContext = createToolServiceContext(context, continuedMethod,
+                                    invocationContext, originalUserMessage, messagesToSend, invocationToolSpecifications,
+                                    invocationToolExecutors, toolReturnBehaviors, providedTools, cancelled);
+                            if (resuming) {
+                                prepareStreamedResume(context, toolApprovalResponse, toolServiceContext, messagesToSend,
+                                        memoryId);
+                            }
                             // no method key: the output guardrails are applied to the Multi below, not by the stream
                             return new AiServiceTokenStream(tokenStreamParameters(context, invocationContext,
-                                    messagesToSend,
-                                    createToolServiceContext(context, methodCreateInfo, invocationContext,
-                                            originalUserMessage, messagesToSend, invocationToolSpecifications,
-                                            invocationToolExecutors, toolReturnBehaviors, cancelled),
-                                    actualAugmentationResult, streamingChatModel).build());
+                                    messagesToSend, toolServiceContext, actualAugmentationResult, streamingChatModel)
+                                    .toolApprovalResponse(toolApprovalResponse)
+                                    .build());
                         }
                     });
 
             if (hasUpstreamGuardrails) {
                 stream = stream.filter(o -> o instanceof ChatEvent)
                         .map(ChatEvent.class::cast)
-                        .plug(s -> GuardrailsSupport.accumulate(s, methodCreateInfo))
+                        .plug(s -> GuardrailsSupport.accumulate(s, continuedMethod))
                         .map(
                                 new OutputGuardrailStreamingMapper(
                                         guardrailService,
-                                        methodCreateInfo,
+                                        continuedMethod,
                                         outputGuardrailParams,
                                         isStringMulti))
                         .onFailure(GuardrailsSupport::isOutputGuardrailRetry)
                         .retry()
-                        .atMost(methodCreateInfo.getOutputGuardrails().getMaxRetriesAsSetByConfig());
+                        .atMost(continuedMethod.getOutputGuardrails().getMaxRetriesAsSetByConfig());
             } else {
                 stream = stream.filter(event -> !isStringMulti || event instanceof ChatEvent.PartialResponseEvent)
                         .map(event -> {
@@ -481,66 +581,111 @@ public class AiServiceMethodImplementationSupport {
                         });
             }
 
-            return stream.plug(m -> ResponseAugmenterSupport.apply(m, methodCreateInfo,
+            return stream.plug(m -> ResponseAugmenterSupport.apply(m, continuedMethod,
                     new ResponseAugmenterParams(actualUserMessage, chatMemory, actualAugmentationResult,
                             userMessageTemplate, templateVariables)));
         }
 
-        Future<Moderation> moderationFuture = triggerModerationIfNeeded(context, methodCreateInfo, messagesToSend);
+        Future<Moderation> moderationFuture = resuming ? null
+                : triggerModerationIfNeeded(context, methodCreateInfo, messagesToSend);
 
-        ToolServiceContext toolServiceContext = createToolServiceContext(context, methodCreateInfo, invocationContext,
-                originalUserMessage, messagesToSend, toolSpecifications, toolExecutors, toolReturnBehaviors, null);
-
-        log.debug("Attempting to obtain AI response");
+        ToolServiceContext toolServiceContext = createToolServiceContext(context, continuedMethod, invocationContext,
+                originalUserMessage, messagesToSend, toolSpecifications, toolExecutors, toolReturnBehaviors, providedTools,
+                null);
 
         ChatModel chatModel = context.effectiveChatModel(methodCreateInfo, methodArgs);
-        ChatRequest untransformedChatRequest = createChatRequest(methodCreateInfo, messagesToSend, chatModel,
+        Function<ChatRequest, ChatResponse> chatModelInvoker = new Function<ChatRequest, ChatResponse>() {
+            @Override
+            public ChatResponse apply(ChatRequest request) {
+                log.debug("Attempting to obtain AI response");
+                ChatResponse nextResponse = chatModel.chat(request);
+                log.debug("AI response obtained");
+                ensureToolCallsWithinLimit(context, nextResponse);
+                return nextResponse;
+            }
+        };
+
+        // a resumed invocation sends its requests with the parameters of the method that suspended
+        ChatRequest untransformedChatRequest = createChatRequest(continuedMethod, messagesToSend, chatModel,
                 toolServiceContext.effectiveTools(), findChatRequestParameters(methodCreateInfo, methodArgs));
         ChatRequest chatRequest = context.chatRequestTransformer.apply(untransformedChatRequest, memoryId);
+        // also calls the model again when an output guardrail asks for it
         ChatExecutor chatExecutor = ChatExecutor.builder(chatModel)
                 .chatRequest(chatRequest)
                 .invocationContext(invocationContext)
                 .eventListenerRegistrar(context.eventListenerRegistrar)
                 .build();
-
-        ChatResponse firstResponse = chatExecutor.execute();
-
-        log.debug("AI response obtained");
-
-        // New firing
-        context.eventListenerRegistrar.fireEvent(
-                AiServiceResponseReceivedEvent.builder()
-                        .invocationContext(invocationContext)
-                        .request(chatRequest)
-                        .response(firstResponse)
-                        .build());
-
-        verifyModerationIfNeeded(moderationFuture);
-        ensureToolCallsWithinLimit(context, firstResponse);
+        ChatRequestParameters parametersAfterToolExecution = parametersAfterToolExecution(context,
+                chatModel.defaultRequestParameters(), untransformedChatRequest.parameters());
 
         // The tool loop of LangChain4j executes the tools that the model requests and calls the model with their
-        // results, until the model gives its final response or a tool ends the loop with an immediate return.
-        // It adds the responses of the model and the results of the tools to the chat memory, which is committed below.
-        ToolServiceResult toolServiceResult = context.toolService.executeInferenceAndToolsLoop(context, memoryId,
-                firstResponse,
-                parametersAfterToolExecution(context, chatModel.defaultRequestParameters(),
-                        untransformedChatRequest.parameters()),
-                messagesToSend, committableChatMemory, invocationContext, toolServiceContext,
-                new Function<ChatRequest, ChatResponse>() {
-                    @Override
-                    public ChatResponse apply(ChatRequest request) {
-                        log.debug("Attempting to obtain AI response");
-                        ChatResponse nextResponse = chatModel.chat(request);
-                        log.debug("AI response obtained");
-                        ensureToolCallsWithinLimit(context, nextResponse);
-                        return nextResponse;
-                    }
-                });
+        // results, until the model gives its final response, a tool ends the loop with an immediate return, or a tool
+        // call has to wait for approval. It adds the responses of the model and the results of the tools to the chat
+        // memory, which is committed below.
+        ToolServiceResult toolServiceResult;
+        if (resuming) {
+            // checks that the response answers the calls that wait for approval, and takes the suspension off the chat
+            // memory, before any call runs
+            AiMessage suspendedAiMessage = ToolApprovalSupport.takeOffSuspension(context, toolApprovalResponse, chatMemory,
+                    committableChatMemory, toolServiceContext, memoryId, resume);
+            List<ChatMessage> resumedMessages = committableChatMemory.messages();
+            ToolService.recordCallsOfTheTurn(toolServiceContext,
+                    ToolCallPolicyUtils.callsSinceTheUserMessage(resumedMessages));
+            // runs the suspended calls as they were decided, and goes on with the loop
+            toolServiceResult = context.toolService.resumeInferenceAndToolsLoop(context, memoryId, suspendedAiMessage,
+                    toolApprovalResponse, parametersAfterToolExecution, resumedMessages, committableChatMemory,
+                    invocationContext, toolServiceContext, chatModelInvoker);
+        } else {
+            log.debug("Attempting to obtain AI response");
+
+            ChatResponse firstResponse = chatExecutor.execute();
+
+            log.debug("AI response obtained");
+
+            // New firing
+            context.eventListenerRegistrar.fireEvent(
+                    AiServiceResponseReceivedEvent.builder()
+                            .invocationContext(invocationContext)
+                            .request(chatRequest)
+                            .response(firstResponse)
+                            .build());
+
+            verifyModerationIfNeeded(moderationFuture);
+            ensureToolCallsWithinLimit(context, firstResponse);
+
+            toolServiceResult = context.toolService.executeInferenceAndToolsLoop(context, memoryId,
+                    firstResponse, parametersAfterToolExecution, messagesToSend, committableChatMemory, invocationContext,
+                    toolServiceContext, chatModelInvoker);
+        }
 
         if (toolServiceResult.toolApprovalRequest() != null) {
-            // the invocation is suspended, none of the requested tools ran, and there is no response to return
-            throw new UnsupportedFeatureException("The AI service '" + methodCreateInfo.getInterfaceName()
-                    + "' has a tool call policy or a tool that requires approval, which Quarkus does not support yet");
+            // The invocation is suspended: no call of the last response ran, and there is no final response. The loop
+            // added that response to the chat memory with the calls that wait for approval.
+            if (!TypeUtil.isResult(returnType)) {
+                throw illegalConfiguration(
+                        "A tool call of the AI service method '%s#%s' requires approval, but the method "
+                                + "does not return Result<T>, which carries the calls to approve",
+                        methodCreateInfo.getInterfaceName(), methodCreateInfo.getMethodName());
+            }
+            committableChatMemory.commit();
+            // the suspended response, which holds the tool calls, is the last intermediate response
+            List<ChatResponse> intermediateResponses = new ArrayList<>(toolServiceResult.intermediateResponses());
+            intermediateResponses.add(toolServiceResult.finalResponse());
+            var suspendedResult = Result.builder()
+                    .content(null)
+                    .tokenUsage(toolServiceResult.aggregateTokenUsage())
+                    .sources(augmentationResult == null ? null : augmentationResult.contents())
+                    .finishReason(FinishReason.TOOL_EXECUTION)
+                    .toolExecutions(toolServiceResult.toolExecutions())
+                    .intermediateResponses(intermediateResponses)
+                    .toolApprovalRequest(toolServiceResult.toolApprovalRequest())
+                    .build();
+            context.eventListenerRegistrar.fireEvent(
+                    AiServiceCompletedEvent.builder()
+                            .invocationContext(invocationContext)
+                            .result(suspendedResult)
+                            .build());
+            return suspendedResult;
         }
 
         if (toolServiceResult.immediateToolReturn()) {
@@ -594,7 +739,7 @@ public class AiServiceMethodImplementationSupport {
         // holds as well.
         ChatResponse finalModelResponse = response;
 
-        var guardrailResult = GuardrailsSupport.executeOutputGuardrails(guardrailService, methodCreateInfo, response,
+        var guardrailResult = GuardrailsSupport.executeOutputGuardrails(guardrailService, continuedMethod, response,
                 chatExecutor, outputGuardrailParams);
 
         if (guardrailResult instanceof ChatResponse guardrailChatResponse) {
@@ -618,7 +763,7 @@ public class AiServiceMethodImplementationSupport {
                             .result(guardrailResult)
                             .build());
 
-            return ResponseAugmenterSupport.invoke(guardrailResult, methodCreateInfo, responseAugmenterParam);
+            return ResponseAugmenterSupport.invoke(guardrailResult, continuedMethod, responseAugmenterParam);
         }
 
         response = ChatResponse.builder().aiMessage(response.aiMessage()).metadata(response.metadata()).build();
@@ -629,7 +774,7 @@ public class AiServiceMethodImplementationSupport {
             var parsedResponse = SERVICE_OUTPUT_PARSER.parse(
                     response,
                     TypeUtil.resultTypeParam((ParameterizedType) returnType));
-            parsedResponse = ResponseAugmenterSupport.invoke(parsedResponse, methodCreateInfo, responseAugmenterParam);
+            parsedResponse = ResponseAugmenterSupport.invoke(parsedResponse, continuedMethod, responseAugmenterParam);
             var result = Result.builder()
                     .content(parsedResponse)
                     .tokenUsage(toolServiceResult.aggregateTokenUsage())
@@ -651,7 +796,7 @@ public class AiServiceMethodImplementationSupport {
 
         var augmentedResponse = ResponseAugmenterSupport.invoke(
                 SERVICE_OUTPUT_PARSER.parse(response, returnType),
-                methodCreateInfo, responseAugmenterParam);
+                continuedMethod, responseAugmenterParam);
 
         context.eventListenerRegistrar.fireEvent(
                 AiServiceCompletedEvent.builder()
@@ -675,16 +820,35 @@ public class AiServiceMethodImplementationSupport {
             AiServiceMethodCreateInfo methodCreateInfo, InvocationContext invocationContext, UserMessage userMessage,
             List<ChatMessage> messages, List<ToolSpecification> toolSpecifications,
             Map<String, ToolExecutor> toolExecutors, Map<String, ReturnBehavior> toolReturnBehaviors,
-            AtomicBoolean cancelled) {
+            Map<String, AiServiceTool> providedTools, AtomicBoolean cancelled) {
+        Map<String, ToolSpecification> toolSpecificationsByName = new HashMap<>();
+        for (ToolSpecification toolSpecification : toolSpecifications) {
+            toolSpecificationsByName.put(toolSpecification.name(), toolSpecification);
+        }
         Map<String, ToolExecutor> invocationToolExecutors = cancelled == null ? toolExecutors : new HashMap<>();
+        // what the tool call policy decides with: whether a tool requires approval, and where it comes from
+        Map<String, AiServiceTool> tools = new HashMap<>();
         for (Map.Entry<String, ToolExecutor> toolExecutor : toolExecutors.entrySet()) {
+            String toolName = toolExecutor.getKey();
             if (toolExecutor.getValue() instanceof QuarkusToolExecutor quarkusToolExecutor) {
-                toolReturnBehaviors.put(toolExecutor.getKey(), quarkusToolExecutor.returnBehavior());
+                toolReturnBehaviors.put(toolName, quarkusToolExecutor.returnBehavior());
+            }
+            AiServiceTool tool = providedTools.get(toolName);
+            if (tool == null || tool.toolExecutor() != toolExecutor.getValue()) {
+                ToolSpecification toolSpecification = toolSpecificationsByName.get(toolName);
+                if (toolSpecification == null) {
+                    // not sent to the model with the first request, such as a tool that the tool search has to find
+                    toolSpecification = ToolSpecification.builder().name(toolName).build();
+                }
+                tool = ToolApprovalSupport.aiServiceTool(toolSpecification, toolExecutor.getValue(),
+                        toolReturnBehaviors.get(toolName));
             }
             if (cancelled != null) {
-                invocationToolExecutors.put(toolExecutor.getKey(),
-                        new CancellableToolExecutor(toolExecutor.getValue(), cancelled));
+                ToolExecutor cancellableToolExecutor = new CancellableToolExecutor(toolExecutor.getValue(), cancelled);
+                invocationToolExecutors.put(toolName, cancellableToolExecutor);
+                tool = tool.toBuilder().toolExecutor(cancellableToolExecutor).build();
             }
+            tools.put(toolName, tool);
         }
         List<ToolProvider> dynamicToolProviders = new ArrayList<>();
         for (ToolProvider toolProvider : context.toolService.toolProviders()) {
@@ -699,6 +863,9 @@ public class AiServiceMethodImplementationSupport {
                 .toolExecutors(invocationToolExecutors)
                 .returnBehaviors(toolReturnBehaviors)
                 .dynamicToolProviders(dynamicToolProviders)
+                .tools(tools)
+                // names the method in a suspension, so that a resume continues it
+                .methodKey(ToolApprovalSupport.methodKey(methodCreateInfo))
                 .build();
         if (context.toolSearchService != null) {
             // only the search tools are sent upfront: the tool loop adds the tools that the model finds with them
@@ -706,6 +873,18 @@ public class AiServiceMethodImplementationSupport {
         }
         // the tool loop evaluates the dynamic tool providers again before each of the next requests
         return ToolService.refreshDynamicProviders(toolServiceContext, messages, invocationContext);
+    }
+
+    /**
+     * What a streamed resume checks before its token stream starts: that the response answers the calls that wait for
+     * approval, with the tools they were decided for. The token stream takes the suspension off the chat memory when it
+     * starts.
+     */
+    private static void prepareStreamedResume(QuarkusAiServiceContext context, ToolApprovalResponse toolApprovalResponse,
+            ToolServiceContext toolServiceContext, List<ChatMessage> messages, Object memoryId) {
+        ToolApprovalMarker.suspendedReplyAnsweredBy(toolApprovalResponse, messages, memoryId);
+        context.toolService.ensureResumable(toolApprovalResponse, toolServiceContext);
+        ToolService.recordCallsOfTheTurn(toolServiceContext, ToolCallPolicyUtils.callsSinceTheUserMessage(messages));
     }
 
     /**
@@ -1402,13 +1581,21 @@ public class AiServiceMethodImplementationSupport {
         return value;
     }
 
-    private static Object memoryId(AiServiceMethodCreateInfo createInfo, Object[] methodArgs,
-            boolean hasChatMemoryProvider, DefaultMemoryIdProvider defaultMemoryIdProvider) {
+    private static Object memoryId(QuarkusAiServiceContext context, AiServiceMethodCreateInfo createInfo,
+            Object[] methodArgs) {
+        boolean hasChatMemoryProvider = context.hasChatMemoryProvider();
+        DefaultMemoryIdProvider defaultMemoryIdProvider = context.defaultMemoryIdProvider;
         if (createInfo.getMemoryIdParamPosition().isPresent()) {
             return methodArgs[createInfo.getMemoryIdParamPosition().get()];
         }
 
         if (hasChatMemoryProvider) {
+            // a resume method continues the conversation of the method that suspended, so without a @MemoryId it
+            // uses the default memory id of that method
+            ToolApprovalResponse toolApprovalResponse = ToolApprovalSupport.toolApprovalResponse(methodArgs);
+            if (toolApprovalResponse != null) {
+                createInfo = ToolApprovalSupport.suspendedMethod(context, createInfo, toolApprovalResponse);
+            }
             String perServiceSuffix = createInfo.getSharedMemoryName().isPresent()
                     ? sharedMemoryIdSuffix(createInfo.getSharedMemoryName().get())
                     : memoryIdSuffix(createInfo.getInterfaceName(), createInfo.getMethodName());
