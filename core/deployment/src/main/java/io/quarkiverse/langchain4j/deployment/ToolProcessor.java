@@ -358,6 +358,17 @@ public class ToolProcessor {
 
                     String toolName = getToolName(nameValue, toolMethod);
                     String toolDescription = getToolDescription(descriptionValue);
+                    // mirrors upstream ToolSpecifications#getDescription: @Tool#description is an alias of @Tool#value
+                    String descriptionAlias = stringValueOrNull(instance, "description");
+                    if (descriptionAlias != null) {
+                        if (!toolDescription.isBlank()) {
+                            validationErrors.produce(
+                                    new ValidationPhaseBuildItem.ValidationErrorBuildItem(new IllegalStateException(
+                                            "Tool '" + toolName + "' has both 'value' and 'description' set in @Tool."
+                                                    + " Use one or the other, but not both.")));
+                        }
+                        toolDescription = descriptionAlias;
+                    }
 
                     AnnotationValue metadataValue = instance.value("metadata");
                     AnnotationValue returnBehavior = instance.value("returnBehavior");

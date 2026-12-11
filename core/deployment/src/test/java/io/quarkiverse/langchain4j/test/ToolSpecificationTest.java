@@ -62,6 +62,28 @@ public class ToolSpecificationTest {
         }
     }
 
+    public static class DescriptionTool {
+        @Tool(name = "onlyValue", value = "only value")
+        public void onlyValue() {
+
+        }
+
+        @Tool(name = "onlyDescription", description = "only description")
+        public void onlyDescription() {
+
+        }
+
+        @Tool(name = "blankValue", value = " ", description = "description next to a blank value")
+        public void blankValue() {
+
+        }
+
+        @Tool(name = "blankDescription", value = { "first line", "second line" }, description = " ")
+        public void blankDescription() {
+
+        }
+    }
+
     @Test
     void testComplexSchema() {
         List<ToolMethodCreateInfo> methodCreateInfos = ToolsRecorder.getMetadata().get(TestTool.class.getName());
@@ -92,6 +114,31 @@ public class ToolSpecificationTest {
 
         ToolSpecification emptyMetadataToolSpecification = methodCreateInfos.get(1).toolSpecification();
         assertThat(emptyMetadataToolSpecification.metadata()).isEmpty();
+    }
+
+    @Test
+    void testDescription() {
+        assertThat(toolSpecification(DescriptionTool.class, "onlyValue").description())
+                .isEqualTo("only value");
+        assertThat(toolSpecification(DescriptionTool.class, "onlyDescription").description())
+                .isEqualTo("only description");
+        // a blank value counts as not set, so it does not conflict with the description
+        assertThat(toolSpecification(DescriptionTool.class, "blankValue").description())
+                .isEqualTo("description next to a blank value");
+        // a blank description counts as not set, so the lines of the value are used
+        assertThat(toolSpecification(DescriptionTool.class, "blankDescription").description())
+                .isEqualTo("first line\nsecond line");
+    }
+
+    private static ToolSpecification toolSpecification(Class<?> toolClass, String toolName) {
+        List<ToolMethodCreateInfo> methodCreateInfos = ToolsRecorder.getMetadata().get(toolClass.getName());
+        assertNotNull(methodCreateInfos);
+        for (ToolMethodCreateInfo methodCreateInfo : methodCreateInfos) {
+            if (methodCreateInfo.toolSpecification().name().equals(toolName)) {
+                return methodCreateInfo.toolSpecification();
+            }
+        }
+        throw new AssertionError("No tool named " + toolName);
     }
 
 }
