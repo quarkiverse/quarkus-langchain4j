@@ -56,10 +56,14 @@ public class ToolGuardrailsWrapper implements QuarkusToolExecutor.Wrapper {
         // Get the tool method metadata from the executor
         ToolMethodCreateInfo methodCreateInfo = executor.getMethodCreateInfo();
 
+        // the input guardrails of a tool call of an AI service ran before the call was decided, see ToolInputGuardrailBridge
+        boolean runInputGuardrails = !InputGuardedToolExecutor.takeInputGuarded()
+                && methodCreateInfo != null
+                && guardrailService.hasInputGuardrails(methodCreateInfo);
+
         // If no metadata found or no guardrails configured, just proceed
         if (methodCreateInfo == null
-                || (!guardrailService.hasInputGuardrails(methodCreateInfo)
-                        && !guardrailService.hasOutputGuardrails(methodCreateInfo))) {
+                || (!runInputGuardrails && !guardrailService.hasOutputGuardrails(methodCreateInfo))) {
             return next.apply(toolExecutionRequest, invocationContext);
         }
 
@@ -73,7 +77,7 @@ public class ToolGuardrailsWrapper implements QuarkusToolExecutor.Wrapper {
         }
 
         // Execute guardrails directly
-        return executeWithGuardrails(toolExecutionRequest, invocationContext, next, methodCreateInfo);
+        return executeWithGuardrails(toolExecutionRequest, invocationContext, next, methodCreateInfo, runInputGuardrails);
     }
 
     /**
@@ -89,20 +93,22 @@ public class ToolGuardrailsWrapper implements QuarkusToolExecutor.Wrapper {
      * @param invocationContext the invocation context
      * @param next the next function in the chain (actual tool execution)
      * @param methodCreateInfo the tool method metadata
+     * @param runInputGuardrails whether the input guardrails of the tool run here
      * @return the tool execution result (possibly modified by guardrails)
      */
     private ToolExecutionResult executeWithGuardrails(
             ToolExecutionRequest toolExecutionRequest,
             InvocationContext invocationContext,
             BiFunction<ToolExecutionRequest, InvocationContext, ToolExecutionResult> next,
-            ToolMethodCreateInfo methodCreateInfo) {
+            ToolMethodCreateInfo methodCreateInfo,
+            boolean runInputGuardrails) {
 
         // Create invocation context for guardrails
         ToolInvocationContext context = new ToolInvocationContext(invocationContext);
 
         // Execute input guardrails (if any)
         ToolExecutionRequest processedRequest = toolExecutionRequest;
-        if (guardrailService.hasInputGuardrails(methodCreateInfo)) {
+        if (runInputGuardrails) {
             try {
                 processedRequest = guardrailService.executeInputGuardrails(
                         toolExecutionRequest,
