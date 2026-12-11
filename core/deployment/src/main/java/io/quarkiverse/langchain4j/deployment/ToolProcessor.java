@@ -500,7 +500,10 @@ public class ToolProcessor {
                             toolSpecification, argumentMapperClassName, determineExecutionModel(toolMethod),
                             returnsAsyncResult(toolMethod), returnBehaviorEnum,
                             inputGuardrails,
-                            outputGuardrails);
+                            outputGuardrails,
+                            requiresApproval(instance),
+                            toolMethod.declaringClass().name().toString(),
+                            parameterTypeNames(toolMethod));
 
                     validateExecutionModel(methodCreateInfo, toolMethod, validationErrors);
                     validateGuardrails(toolMethod, inputGuardrails, outputGuardrails, index, validationErrors);
@@ -1332,6 +1335,25 @@ public class ToolProcessor {
             return ToolMethodCreateInfo.ExecutionModel.VIRTUAL_THREAD;
         }
         return ToolMethodCreateInfo.ExecutionModel.BLOCKING;
+    }
+
+    /**
+     * {@code @Tool#requiresApproval} defaults to {@code false}, and Jandex does not materialize annotation defaults.
+     */
+    private static boolean requiresApproval(AnnotationInstance toolAnnotation) {
+        AnnotationValue requiresApproval = toolAnnotation.value("requiresApproval");
+        return requiresApproval != null && requiresApproval.asBoolean();
+    }
+
+    /**
+     * The parameter type names of the tool method, which identify the tool that a call suspended for approval runs with.
+     */
+    private static List<String> parameterTypeNames(MethodInfo toolMethod) {
+        List<String> names = new ArrayList<>(toolMethod.parametersCount());
+        for (Type parameterType : toolMethod.parameterTypes()) {
+            names.add(parameterType.name().toString());
+        }
+        return names;
     }
 
     private static boolean returnsAsyncResult(MethodInfo methodInfo) {

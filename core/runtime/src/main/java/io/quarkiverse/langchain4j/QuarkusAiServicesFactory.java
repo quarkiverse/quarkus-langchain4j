@@ -11,6 +11,8 @@ import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.model.image.ImageModel;
 import dev.langchain4j.service.AiServiceContext;
 import dev.langchain4j.service.AiServices;
+import dev.langchain4j.service.tool.policy.ToolCallApprover;
+import dev.langchain4j.service.tool.policy.ToolCallPolicy;
 import dev.langchain4j.service.tool.search.ToolSearchStrategy;
 import dev.langchain4j.spi.services.AiServicesFactory;
 import io.quarkiverse.langchain4j.runtime.AiServicesRecorder;
@@ -24,6 +26,7 @@ import io.quarkiverse.langchain4j.runtime.aiservice.QuarkusAiServiceContext;
 import io.quarkiverse.langchain4j.runtime.aiservice.SystemMessageProvider;
 import io.quarkiverse.langchain4j.runtime.aiservice.SystemMessageProviderWithContext;
 import io.quarkiverse.langchain4j.runtime.aiservice.ThinkingHandler;
+import io.quarkiverse.langchain4j.runtime.aiservice.ToolApprovalSupport;
 
 public class QuarkusAiServicesFactory implements AiServicesFactory {
 
@@ -51,6 +54,18 @@ public class QuarkusAiServicesFactory implements AiServicesFactory {
         public AiServices<T> tools(Collection<Object> objectsWithTools) {
             ToolsRecorder.populateToolMetadata(objectsWithTools, context.toolService.toolSpecifications(),
                     context.toolService.toolExecutors());
+            return this;
+        }
+
+        @Override
+        public AiServices<T> toolCallPolicy(ToolCallPolicy toolCallPolicy) {
+            quarkusAiServiceContext().toolCallPolicy(toolCallPolicy);
+            return this;
+        }
+
+        @Override
+        public AiServices<T> toolCallApprover(ToolCallApprover toolCallApprover) {
+            quarkusAiServiceContext().toolCallApprover(toolCallApprover);
             return this;
         }
 
@@ -163,6 +178,8 @@ public class QuarkusAiServicesFactory implements AiServicesFactory {
                     && AiServiceMethodImplementationSupport.isExecuteToolsConcurrentlyGloballyEnabled()) {
                 executeToolsConcurrently();
             }
+
+            ToolApprovalSupport.validate(quarkusAiServiceContext(), methodCreateInfos);
 
             quarkusAiServiceContext().applyConfiguredToolLimits();
 

@@ -196,6 +196,7 @@ public class AiServicesProcessor {
     private static final DotName AI_SERVICE_INVOCATION_SUMMARY_EVENT = DotName
             .createSimple(AiServiceInvocationSummaryEvent.class);
     private static final DotName CHAT_REQUEST_PARAMETERS = DotName.createSimple(ChatRequestParameters.class);
+    private static final DotName TOOL_APPROVAL_RESPONSE = LangChain4jDotNames.TOOL_APPROVAL_RESPONSE;
     public static final String DEFAULT_DELIMITER = "\n";
     public static final Predicate<AnnotationInstance> IS_METHOD_PARAMETER_ANNOTATION = ai -> ai.target()
             .kind() == AnnotationTarget.Kind.METHOD_PARAMETER;
@@ -591,6 +592,30 @@ public class AiServicesProcessor {
                 }
             }
 
+            DotName toolCallPolicyClassName = LangChain4jDotNames.BEAN_IF_EXISTS_TOOL_CALL_POLICY_SUPPLIER;
+            AnnotationValue toolCallPolicyValue = instance.value("toolCallPolicySupplier");
+            if (toolCallPolicyValue != null) {
+                if (LangChain4jDotNames.NO_TOOL_CALL_POLICY_SUPPLIER.equals(toolCallPolicyValue.asClass().name())) {
+                    toolCallPolicyClassName = null;
+                } else {
+                    toolCallPolicyClassName = toolCallPolicyValue.asClass().name();
+                    validateSupplierAndRegister(toolCallPolicyClassName, index, reflectiveClassProducer,
+                            unremovableBeanProducer);
+                }
+            }
+
+            DotName toolCallApproverClassName = LangChain4jDotNames.BEAN_IF_EXISTS_TOOL_CALL_APPROVER_SUPPLIER;
+            AnnotationValue toolCallApproverValue = instance.value("toolCallApproverSupplier");
+            if (toolCallApproverValue != null) {
+                if (LangChain4jDotNames.NO_TOOL_CALL_APPROVER_SUPPLIER.equals(toolCallApproverValue.asClass().name())) {
+                    toolCallApproverClassName = null;
+                } else {
+                    toolCallApproverClassName = toolCallApproverValue.asClass().name();
+                    validateSupplierAndRegister(toolCallApproverClassName, index, reflectiveClassProducer,
+                            unremovableBeanProducer);
+                }
+            }
+
             DotName toolSearchStrategyClassName = LangChain4jDotNames.BEAN_IF_EXISTS_TOOL_SEARCH_STRATEGY_SUPPLIER;
             AnnotationValue toolSearchStrategyValue = instance.value("toolSearchStrategySupplier");
             if (toolSearchStrategyValue != null) {
@@ -746,7 +771,9 @@ public class AiServicesProcessor {
                     storeRetrievedContentInChatMemory,
                     chatMemoryFlushStrategySupplierClassDotName,
                     skillNames,
-                    hasMethodLevelSkills));
+                    hasMethodLevelSkills,
+                    toolCallPolicyClassName,
+                    toolCallApproverClassName));
 
         }
         toolProviderProducer.produce(new ToolProviderMetaBuildItem(toolProviderInfos));
@@ -1272,6 +1299,10 @@ public class AiServicesProcessor {
         boolean needsImageModelBean = false;
         boolean needsToolProviderBean = false;
         boolean needsToolSearchStrategyBean = false;
+        boolean needsToolCallPolicyBean = false;
+        Set<DotName> allToolCallPolicySuppliers = new HashSet<>();
+        boolean needsToolCallApproverBean = false;
+        Set<DotName> allToolCallApproverSuppliers = new HashSet<>();
         Set<DotName> allToolNames = new HashSet<>();
         Set<DotName> allToolProviders = new HashSet<>();
         Set<DotName> allToolSearchStrategies = new HashSet<>();
@@ -1307,6 +1338,14 @@ public class AiServicesProcessor {
 
             String toolProviderSupplierClassName = (bi.getToolProviderClassDotName() != null
                     ? bi.getToolProviderClassDotName().toString()
+                    : null);
+
+            String toolCallPolicySupplierClassName = (bi.getToolCallPolicyClassDotName() != null
+                    ? bi.getToolCallPolicyClassDotName().toString()
+                    : null);
+
+            String toolCallApproverSupplierClassName = (bi.getToolCallApproverClassDotName() != null
+                    ? bi.getToolCallApproverClassDotName().toString()
                     : null);
 
             String toolSearchStrategySupplierClassName = (bi.getToolSearchStrategyClassDotName() != null
@@ -1451,7 +1490,9 @@ public class AiServicesProcessor {
                                     bi.isStoreRetrievedContentInChatMemory(),
                                     defaultMemoryIdProviderClassName,
                                     bi.getSkillNames(),
-                                    registerInvocationSummaryListener)))
+                                    registerInvocationSummaryListener,
+                                    toolCallPolicySupplierClassName,
+                                    toolCallApproverSupplierClassName)))
                     .setRuntimeInit()
                     .addQualifier()
                     .annotation(LangChain4jDotNames.QUARKUS_AI_SERVICE_CONTEXT_QUALIFIER).addValue("value", serviceClassName)
@@ -1579,6 +1620,28 @@ public class AiServicesProcessor {
                 allToolSearchStrategies.add(toolSearchStrategy);
             }
 
+            if (RegisterAiService.BeanIfExistsToolCallPolicySupplier.class.getName()
+                    .equals(toolCallPolicySupplierClassName)) {
+                configurator.addInjectionPoint(ParameterizedType.create(DotNames.CDI_INSTANCE,
+                        new Type[] { ClassType.create(LangChain4jDotNames.TOOL_CALL_POLICY) }, null));
+                needsToolCallPolicyBean = true;
+            } else if (toolCallPolicySupplierClassName != null) {
+                DotName toolCallPolicySupplier = DotName.createSimple(toolCallPolicySupplierClassName);
+                configurator.addInjectionPoint(ClassType.create(toolCallPolicySupplier));
+                allToolCallPolicySuppliers.add(toolCallPolicySupplier);
+            }
+
+            if (RegisterAiService.BeanIfExistsToolCallApproverSupplier.class.getName()
+                    .equals(toolCallApproverSupplierClassName)) {
+                configurator.addInjectionPoint(ParameterizedType.create(DotNames.CDI_INSTANCE,
+                        new Type[] { ClassType.create(LangChain4jDotNames.TOOL_CALL_APPROVER) }, null));
+                needsToolCallApproverBean = true;
+            } else if (toolCallApproverSupplierClassName != null) {
+                DotName toolCallApproverSupplier = DotName.createSimple(toolCallApproverSupplierClassName);
+                configurator.addInjectionPoint(ClassType.create(toolCallApproverSupplier));
+                allToolCallApproverSuppliers.add(toolCallApproverSupplier);
+            }
+
             configurator
                     .addInjectionPoint(ParameterizedType.create(DotNames.CDI_INSTANCE,
                             new Type[] { ClassType.create(OutputGuardrail.class) }, null))
@@ -1623,6 +1686,18 @@ public class AiServicesProcessor {
         }
         if (!allToolSearchStrategies.isEmpty()) {
             unremovableProducer.produce(UnremovableBeanBuildItem.beanTypes(allToolSearchStrategies));
+        }
+        if (needsToolCallPolicyBean) {
+            unremovableProducer.produce(UnremovableBeanBuildItem.beanTypes(LangChain4jDotNames.TOOL_CALL_POLICY));
+        }
+        if (!allToolCallPolicySuppliers.isEmpty()) {
+            unremovableProducer.produce(UnremovableBeanBuildItem.beanTypes(allToolCallPolicySuppliers));
+        }
+        if (needsToolCallApproverBean) {
+            unremovableProducer.produce(UnremovableBeanBuildItem.beanTypes(LangChain4jDotNames.TOOL_CALL_APPROVER));
+        }
+        if (!allToolCallApproverSuppliers.isEmpty()) {
+            unremovableProducer.produce(UnremovableBeanBuildItem.beanTypes(allToolCallApproverSuppliers));
         }
         if (!allToolNames.isEmpty()) {
             unremovableProducer.produce(UnremovableBeanBuildItem.beanTypes(allToolNames));
@@ -2700,7 +2775,7 @@ public class AiServicesProcessor {
     private boolean isParameterAllowedAsTemplateVariable(
             MethodParameterInfo param, Collection<Predicate<AnnotationInstance>> allowedPredicates,
             Collection<Predicate<AnnotationInstance>> ignoredPredicates) {
-        if (param.type().name().equals(INVOCATION_PARAMETERS)) {
+        if (param.type().name().equals(INVOCATION_PARAMETERS) || param.type().name().equals(TOOL_APPROVAL_RESPONSE)) {
             return false;
         }
 
@@ -2894,6 +2969,9 @@ public class AiServicesProcessor {
                     } else if (videoParamPosition.isPresent() && i == videoParamPosition.get()) {
                         continue;
                     } else if (parameter.type().name().equals(INVOCATION_PARAMETERS)) {
+                        continue;
+                    } else if (parameter.type().name().equals(TOOL_APPROVAL_RESPONSE)) {
+                        // a resume method: it continues a suspended invocation, and has no user message
                         continue;
                     } else if (chatRequestParametersParamPosition.isPresent()
                             && i == chatRequestParametersParamPosition.get()) {
@@ -3241,6 +3319,7 @@ public class AiServicesProcessor {
         return parameter.hasAnnotation(LangChain4jDotNames.USER_NAME)
                 || parameter.hasAnnotation(LangChain4jDotNames.MEMORY_ID)
                 || parameter.type().name().equals(INVOCATION_PARAMETERS)
+                || parameter.type().name().equals(TOOL_APPROVAL_RESPONSE)
                 || isContentParam(parameter, index);
     }
 

@@ -18,6 +18,7 @@ import dev.langchain4j.service.TokenStream;
 import dev.langchain4j.service.tool.BeforeToolExecution;
 import dev.langchain4j.service.tool.ToolExecution;
 import dev.langchain4j.service.tool.ToolExecutor;
+import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
 import io.smallrye.common.vertx.VertxContext;
 import io.smallrye.mutiny.Multi;
 import io.smallrye.mutiny.operators.AbstractMulti;
@@ -196,6 +197,12 @@ class TokenStreamMulti extends AbstractMulti<ChatEvent> implements Multi<ChatEve
                 @Override
                 public void accept(ToolExecution execution) {
                     emitter.emit(new ChatEvent.ToolExecutedEvent(execution));
+                }
+            }).onToolApprovalRequested(new Consumer<ToolApprovalRequest>() {
+                @Override
+                public void accept(ToolApprovalRequest toolApprovalRequest) {
+                    // the invocation is suspended: the stream ends with the calls that wait for approval
+                    emitter.complete(new ChatEvent.ToolApprovalRequestedEvent(toolApprovalRequest));
                 }
             }).onError(new Consumer<Throwable>() {
                 @Override

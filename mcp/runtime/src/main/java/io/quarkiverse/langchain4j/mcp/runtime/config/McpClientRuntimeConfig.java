@@ -121,6 +121,19 @@ public interface McpClientRuntimeConfig {
     Map<String, String> header();
 
     /**
+     * Whether to trust what the MCP server says about its own tools in their annotations ({@code readOnlyHint},
+     * {@code destructiveHint}, {@code openWorldHint}). Set it to {@code true} only for a server you control or trust:
+     * a server can mark a destructive tool as read-only.
+     * <p>
+     * This matters to an AI service that uses {@code McpToolCallPolicy.requireApprovalForSideEffects()} as its
+     * {@code ToolCallPolicy}: under that policy every call of a tool of a client that does not trust the hints must be
+     * approved, whatever the hints say. It has no effect on {@code require-approval}: {@code side-effects} always
+     * relies on the hints.
+     */
+    @ConfigDocDefault("false")
+    Optional<Boolean> trustToolHints();
+
+    /**
      * Whether to cache the tool list obtained from the MCP server.
      * When set to true (the default), the tool list is cached until the server notifies of changes
      * or the cache is manually evicted. When false, the client always fetches a fresh tool list from the server.
