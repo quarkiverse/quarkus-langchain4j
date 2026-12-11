@@ -76,13 +76,13 @@ public class EmailChatRouteHandler {
                 MailText.stripQuotedReply(email.text()));
         String scopeId = tokens.scopeId(email.references(), email.from());
 
-        EmailChatRouteContext ctx = new EmailChatRouteContext(email, incoming, this);
+        EmailConnectorContext ctx = new EmailConnectorContext(email, incoming, this);
         execute(scopeId, ctx);
         if (scopeId != null && ChatRouteConstants.SESSION_NOT_ACTIVE.equals(ctx.failure())) {
             // the conversation ended or expired, carry on in a new one rather than failing
             log.debugf("Chat scope %s of the email %s is gone, starting a new conversation", scopeId,
                     email.messageId());
-            ctx = new EmailChatRouteContext(email, incoming, this);
+            ctx = new EmailConnectorContext(email, incoming, this);
             execute(null, ctx);
         }
         if (ctx.failure() != null) {
@@ -91,7 +91,7 @@ public class EmailChatRouteHandler {
         return ctx.topScopeId();
     }
 
-    private void execute(String scopeId, EmailChatRouteContext ctx) {
+    private void execute(String scopeId, EmailConnectorContext ctx) {
         if (scopeId == null) {
             try {
                 scopeId = router.connect(config.route().orElse(null));

@@ -55,12 +55,12 @@ public class SshChatRouteHandler {
      * @param identity the identity the user logged in with
      */
     @ActivateRequestContext
-    SshChatRouteContext chat(String scopeId, SshSession session, SecurityIdentity identity, String line,
+    SshConnectorContext chat(String scopeId, SshSession session, SecurityIdentity identity, String line,
             TerminalWriter out) {
         if (identity != null) {
             identityAssociation.setIdentity(identity);
         }
-        SshChatRouteContext ctx = new SshChatRouteContext(session, line, out);
+        SshConnectorContext ctx = new SshConnectorContext(session, line, out);
         if (scopeId == null) {
             scopeId = connect();
             ctx.newConversation(scopeId);
@@ -69,7 +69,7 @@ public class SshChatRouteHandler {
         if (ChatRouteConstants.SESSION_NOT_ACTIVE.equals(ctx.failure())) {
             log.debugf("Chat scope %s of the SSH session of %s is gone, starting a new conversation", scopeId,
                     session.username());
-            ctx = new SshChatRouteContext(session, line, out);
+            ctx = new SshConnectorContext(session, line, out);
             String fresh = connect();
             ctx.newConversation(fresh);
             router.execute(fresh, ctx);

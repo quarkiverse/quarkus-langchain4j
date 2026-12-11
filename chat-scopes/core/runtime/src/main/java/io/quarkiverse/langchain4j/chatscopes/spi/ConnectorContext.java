@@ -5,13 +5,13 @@ import io.quarkiverse.langchain4j.chatscopes.ChatRouteContext;
 /**
  * SPI for chat route connectors
  */
-public interface ServerChatRouteContext {
+public interface ConnectorContext {
 
     ChatRouteContext.Request request();
 
-    ServerResponseChannel response();
+    ConnectorResponse response();
 
-    public interface ServerResponseChannel {
+    public interface ConnectorResponse {
         /**
          * Send an event to the client.
          *
