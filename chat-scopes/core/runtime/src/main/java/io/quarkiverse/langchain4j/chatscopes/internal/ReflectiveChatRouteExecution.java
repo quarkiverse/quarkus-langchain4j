@@ -167,9 +167,9 @@ public class ReflectiveChatRouteExecution implements ChatRouteExecution {
                     Multi<String> multi = (Multi<String>) returnValue;
                     return multi.emitOn(Infrastructure.getDefaultExecutor()).onFailure().invoke(e -> {
                         log.error("Error streaming", e);
-                        ((ServerChatRouteContext.ServerResponseChannel) context.response()).failed("StreamingFailure");
+                        ((ServerContextWrapper.ResponseWrapper) context.response()).failed("StreamingFailure");
                     }).onItem()
-                            .invoke(token -> ((ServerChatRouteContext.ServerResponseChannel) context.response()).stream(token))
+                            .invoke(token -> ((ServerContextWrapper.ResponseWrapper) context.response()).stream(token))
                             .collect().last().map(item -> null);
                 } else {
                     mapper.resolve(context, returnValue);

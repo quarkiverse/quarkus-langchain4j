@@ -8,7 +8,7 @@ import io.quarkiverse.langchain4j.chatscopes.ChatRouteConstants;
 import io.quarkiverse.langchain4j.chatscopes.ChatRouteContext;
 import io.quarkiverse.langchain4j.chatscopes.ChatScope;
 import io.quarkiverse.langchain4j.chatscopes.email.IncomingEmail;
-import io.quarkiverse.langchain4j.chatscopes.internal.ServerChatRouteContext;
+import io.quarkiverse.langchain4j.chatscopes.spi.ServerChatRouteContext;
 
 /**
  * One chat route invocation for one email. An email gets one answer, so the response is collected and sent as
@@ -33,7 +33,7 @@ class EmailChatRouteContext implements ServerChatRouteContext {
     }
 
     @Override
-    public Request request() {
+    public ChatRouteContext.Request request() {
         return request;
     }
 

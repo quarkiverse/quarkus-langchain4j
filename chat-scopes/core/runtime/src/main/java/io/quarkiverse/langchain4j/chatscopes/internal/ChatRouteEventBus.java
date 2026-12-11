@@ -20,6 +20,7 @@ import io.quarkiverse.langchain4j.chatscopes.ChatRouteConstants;
 import io.quarkiverse.langchain4j.chatscopes.ChatRouteContext;
 import io.quarkiverse.langchain4j.chatscopes.LocalChatRoutes;
 import io.quarkiverse.langchain4j.chatscopes.SystemFailure;
+import io.quarkiverse.langchain4j.chatscopes.spi.ServerChatRouteContext;
 import io.quarkus.arc.Arc;
 import io.quarkus.arc.InjectableContext.ContextState;
 import io.quarkus.arc.ManagedContext;
@@ -73,7 +74,7 @@ public class ChatRouteEventBus implements LocalChatRoutes {
         }
 
         @Override
-        public Request request() {
+        public ChatRouteContext.Request request() {
             return request;
         }
 
@@ -98,11 +99,6 @@ public class ChatRouteEventBus implements LocalChatRoutes {
             @Override
             public void event(String event, Object data) {
                 sendEvent(localRequest.chatId, event, data);
-            }
-
-            @Override
-            public void stream(String packet) {
-                event(ChatRouteConstants.STREAM, packet);
             }
 
             @Override
