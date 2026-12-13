@@ -101,6 +101,12 @@ public class OllamaProcessor {
         reflectiveHierarchyProducer
                 .produce(ReflectiveHierarchyBuildItem.builder("dev.langchain4j.model.ollama.OllamaDecisionResponse")
                         .source(getClass().getSimpleName()).ignoreNested(false).build());
+        reflectiveHierarchyProducer
+                .produce(ReflectiveHierarchyBuildItem.builder("dev.langchain4j.model.ollama.EmbeddingRequest")
+                        .source(getClass().getSimpleName()).build());
+        reflectiveHierarchyProducer
+                .produce(ReflectiveHierarchyBuildItem.builder("dev.langchain4j.model.ollama.EmbeddingResponse")
+                        .source(getClass().getSimpleName()).build());
         reflectiveClassProducer.produce(ReflectiveClassBuildItem
                 .builder("dev.langchain4j.model.ollama.FormatSerializer", "dev.langchain4j.model.ollama.OllamaDateDeserializer")
                 .constructors().methods(false).fields(false).build());

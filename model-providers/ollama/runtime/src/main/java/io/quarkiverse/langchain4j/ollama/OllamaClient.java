@@ -57,8 +57,4 @@ public class OllamaClient {
     public Multi<ChatResponse> streamingChat(ChatRequest request) {
         return restApi.streamingChat(request);
     }
-
-    public EmbeddingResponse embedding(EmbeddingRequest request) {
-        return restApi.embeddings(request);
-    }
 }

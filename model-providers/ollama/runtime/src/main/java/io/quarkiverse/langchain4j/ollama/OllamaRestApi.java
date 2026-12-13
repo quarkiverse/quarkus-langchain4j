@@ -62,10 +62,6 @@ public interface OllamaRestApi {
     @RestStreamElementType(MediaType.APPLICATION_JSON)
     Multi<ChatResponse> streamingChat(ChatRequest request);
 
-    @Path("/api/embed")
-    @POST
-    EmbeddingResponse embeddings(EmbeddingRequest request);
-
     @ClientObjectMapper
     static tools.jackson.databind.ObjectMapper objectMapper(tools.jackson.databind.ObjectMapper defaultObjectMapper) {
         return QuarkusJsonCodecFactory.SnakeCaseObjectMapperHolder.MAPPER;
