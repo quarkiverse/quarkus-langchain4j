@@ -46,6 +46,7 @@ import dev.langchain4j.agentic.declarative.ParallelMapperAgent;
 import dev.langchain4j.agentic.internal.AgenticScopeOwner;
 import dev.langchain4j.agentic.internal.InternalAgent;
 import dev.langchain4j.agentic.scope.AgenticScopeAccess;
+import dev.langchain4j.agentic.scope.AgenticScopeStore;
 import dev.langchain4j.observability.api.listener.AiServiceResponseReceivedListener;
 import dev.langchain4j.service.IllegalConfigurationException;
 import dev.langchain4j.service.memory.ChatMemoryAccess;
@@ -1115,6 +1116,32 @@ public class AgenticProcessor {
     }
 
     @BuildStep
+    UnremovableBeanBuildItem unremovableAgenticScopeStore() {
+        return UnremovableBeanBuildItem.beanTypes(AgenticScopeStore.class);
+    }
+
+    /**
+     * Fails the build when the application declares more than one {@link AgenticScopeStore} bean, unless one is
+     * selected with {@code @Alternative} and {@code @Priority}, instead of leaving the agents without a store.
+     */
+    @BuildStep
+    void validateAgenticScopeStore(ValidationPhaseBuildItem validationPhase,
+            BuildProducer<ValidationErrorBuildItem> validationErrors) {
+        BeanResolver beanResolver = validationPhase.getBeanResolver();
+        Set<BeanInfo> stores = beanResolver.resolveBeans(ClassType.create(DotName.createSimple(AgenticScopeStore.class)));
+        if (stores.size() < 2) {
+            return;
+        }
+        try {
+            beanResolver.resolveAmbiguity(stores);
+        } catch (RuntimeException e) {
+            validationErrors.produce(new ValidationErrorBuildItem(new IllegalConfigurationException(
+                    "Only one AgenticScopeStore bean can be set on the agents, but found %d: %s. Keep one, or mark the one to use with @Alternative and @Priority"
+                            .formatted(stores.size(), stores))));
+        }
+    }
+
+    @BuildStep
     @Record(ExecutionTime.RUNTIME_INIT)
     void registerSupplierParameterResolver(List<DetectedAiAgentBuildItem> agents,
             DetectedNonAiAgentAsMapBuildItem nonAiAgents,
@@ -1415,6 +1442,10 @@ public class AgenticProcessor {
             // AgentListener CDI beans are additive — wired into all agents
             beanConfigurator.addInjectionPoint(ParameterizedType.create(DotNames.CDI_INSTANCE,
                     new Type[] { ClassType.create(AgenticLangChain4jDotNames.AGENT_LISTENER) }, null));
+
+            // the AgenticScopeStore bean, if any, is set on the orchestrating agents of the system
+            beanConfigurator.addInjectionPoint(ParameterizedType.create(DotNames.CDI_INSTANCE,
+                    new Type[] { ClassType.create(DotName.createSimple(AgenticScopeStore.class)) }, null));
 
             syntheticBeanProducer.produce(beanConfigurator.done());
         }

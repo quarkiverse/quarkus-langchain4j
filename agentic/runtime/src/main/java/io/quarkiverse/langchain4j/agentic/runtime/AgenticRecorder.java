@@ -27,6 +27,7 @@ import dev.langchain4j.agentic.observability.AgentListener;
 import dev.langchain4j.agentic.observability.AgentMonitor;
 import dev.langchain4j.agentic.observability.ComposedAgentListener;
 import dev.langchain4j.agentic.scope.AgenticScopeSerializer;
+import dev.langchain4j.agentic.scope.AgenticScopeStore;
 import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.decision.DecisionModel;
@@ -302,12 +303,15 @@ public class AgenticRecorder {
                 Supplier<Object> defaultMemoryIdSupplier = instanceMemoryId == null ? null : () -> instanceMemoryId;
                 QuarkusAgenticContextConsumer contextConsumer = new QuarkusAgenticContextConsumer(
                         cdiContext.getInjectedReference(TOOL_PROVIDER_INSTANCE),
-                        cdiContext.getInjectedReference(AGENT_LISTENER_INSTANCE), info, null, runtimeConfig.getValue());
+                        cdiContext.getInjectedReference(AGENT_LISTENER_INSTANCE),
+                        cdiContext.getInjectedReference(AGENTIC_SCOPE_STORE_INSTANCE), info, null,
+                        runtimeConfig.getValue());
                 Object agent;
                 if (info.isDecisionAgent()) {
                     agent = createDecisionAgent(agentClass, info, info.decisionModelInfo().resolve(cdiContext),
                             cdiContext.getInjectedReference(TOOL_PROVIDER_INSTANCE),
-                            cdiContext.getInjectedReference(AGENT_LISTENER_INSTANCE), defaultMemoryIdSupplier);
+                            cdiContext.getInjectedReference(AGENT_LISTENER_INSTANCE),
+                            cdiContext.getInjectedReference(AGENTIC_SCOPE_STORE_INSTANCE), defaultMemoryIdSupplier);
                 } else {
                     ChatModel chatModel = info.chatModelInfo().resolve(cdiContext);
                     agent = AgenticServices.createAgenticSystem(agentClass, chatModel,
@@ -344,11 +348,12 @@ public class AgenticRecorder {
      */
     private static Object createDecisionAgent(Class<?> agentClass, AiAgentCreateInfo info, DecisionModel decisionModel,
             Instance<ToolProvider> toolProviders, Instance<AgentListener> listeners,
-            Supplier<Object> defaultMemoryIdSupplier) {
+            Instance<AgenticScopeStore> agenticScopeStores, Supplier<Object> defaultMemoryIdSupplier) {
         DecisionAgentBuilder<?> builder = DecisionAgentBuilder.withoutDeclarativeConfiguration(agentClass);
         DeclarativeUtil.configureDecisionAgent(agentClass, builder,
                 agentConfigurator(
-                        new QuarkusAgenticContextConsumer(toolProviders, listeners, info, decisionModel,
+                        new QuarkusAgenticContextConsumer(toolProviders, listeners, agenticScopeStores, info,
+                                decisionModel,
                                 classBasedAgentsRuntimeConfig),
                         defaultMemoryIdSupplier));
         return builder.build();
@@ -366,18 +371,19 @@ public class AgenticRecorder {
         }
         Instance<ToolProvider> toolProviders = Arc.container().select(ToolProvider.class);
         Instance<AgentListener> listeners = Arc.container().select(AgentListener.class);
+        Instance<AgenticScopeStore> agenticScopeStores = Arc.container().select(AgenticScopeStore.class);
         Supplier<Object> defaultMemoryIdSupplier = info.perInstanceScope() ? AgentClassSupport::currentInstanceMemoryId
                 : null;
         Object agent;
         if (info.isDecisionAgent()) {
             agent = createDecisionAgent(agentClass, info, info.decisionModelInfo().resolve(), toolProviders, listeners,
-                    defaultMemoryIdSupplier);
+                    agenticScopeStores, defaultMemoryIdSupplier);
         } else {
             ChatModel chatModel = info.chatModelInfo().resolve();
             agent = AgenticServices.createAgenticSystem(agentClass, chatModel,
                     agentConfigurator(
-                            new QuarkusAgenticContextConsumer(toolProviders, listeners, info, null,
-                                    classBasedAgentsRuntimeConfig),
+                            new QuarkusAgenticContextConsumer(toolProviders, listeners, agenticScopeStores, info,
+                                    null, classBasedAgentsRuntimeConfig),
                             defaultMemoryIdSupplier));
         }
         if (devModeRootAgentClassNames.contains(agentClass.getName()) && agent instanceof InternalAgent rootAgent) {
@@ -459,15 +465,20 @@ public class AgenticRecorder {
     };
     private static final TypeLiteral<Instance<AgentListener>> AGENT_LISTENER_INSTANCE = new TypeLiteral<>() {
     };
+    private static final TypeLiteral<Instance<AgenticScopeStore>> AGENTIC_SCOPE_STORE_INSTANCE = new TypeLiteral<>() {
+    };
 
     /**
      * @param toolProviders the {@code ToolProvider} beans, for the agents with an MCP tool box
      * @param listeners the {@code AgentListener} beans, registered on every agent
+     * @param agenticScopeStores the {@code AgenticScopeStore} bean, if any, set on every agent orchestrating subagents;
+     *        langchain4j-agentic uses the one of the root agent
      * @param decisionModel the decision model of the decision agent whose bean is being created, {@code null} when
      *        it is provided by its {@code @DecisionModelSupplier} method or when the bean is not a decision agent
      */
     private record QuarkusAgenticContextConsumer(Instance<ToolProvider> toolProviders, Instance<AgentListener> listeners,
-            AiAgentCreateInfo aiAgentCreateInfo, DecisionModel decisionModel, AgenticRuntimeConfig runtimeConfig)
+            Instance<AgenticScopeStore> agenticScopeStores, AiAgentCreateInfo aiAgentCreateInfo, DecisionModel decisionModel,
+            AgenticRuntimeConfig runtimeConfig)
             implements
                 Consumer<AgenticServices.DeclarativeAgentCreationContext<?>> {
 
@@ -477,6 +488,10 @@ public class AgenticRecorder {
                 // an agent orchestrating subagents, like a workflow, a supervisor or a planner agent
                 for (AgentListener listener : listeners) {
                     agenticContext.agenticService().listener(listener);
+                }
+                // more than one store fails the build, unless one is selected with @Alternative and @Priority
+                if (agenticScopeStores.isResolvable()) {
+                    agenticContext.agenticService().agenticScopeStore(agenticScopeStores.get());
                 }
                 return;
             }
