@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 
 import dev.langchain4j.data.segment.TextSegment;
+import dev.langchain4j.exception.InternalServerException;
 import dev.langchain4j.model.output.Response;
 import dev.langchain4j.model.scoring.ScoringModel;
 import io.quarkiverse.langchain4j.mockapi.CapturedRequest;
@@ -73,7 +74,7 @@ public class CohereRoundTripTest {
         mock.scoring().fail(500, "boom");
         mock.scoring().fail(500, "boom");
 
-        assertThatThrownBy(() -> scoringModel.scoreAll(SEGMENTS, "q")).hasMessageContaining("500");
+        assertThatThrownBy(() -> scoringModel.scoreAll(SEGMENTS, "q")).isInstanceOf(InternalServerException.class);
         assertThat(mock.scoring().requests()).hasSize(2);
     }
 }
