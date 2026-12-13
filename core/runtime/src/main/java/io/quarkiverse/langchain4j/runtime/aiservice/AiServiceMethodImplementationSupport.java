@@ -372,6 +372,7 @@ public class AiServiceMethodImplementationSupport {
                 .invocationContext(invocationContext)
                 .aiServiceListenerRegistrar(context.eventListenerRegistrar)
                 .build();
+        var outputGuardrailParams = guardrailParams.toBuilder().chatMemory(committableChatMemory).build();
 
         userMessage = GuardrailsSupport.executeInputGuardrails(guardrailService, userMessage, methodCreateInfo,
                 guardrailParams);
@@ -423,15 +424,7 @@ public class AiServiceMethodImplementationSupport {
                             context.effectiveStreamingChatModel(methodCreateInfo, methodArgs), context, methodCreateInfo,
                             toolExecutors, null, false, null))
                     .methodKey(methodCreateInfo)
-                    .commonGuardrailParams(
-                            GuardrailRequestParams.builder()
-                                    .chatMemory(committableChatMemory)
-                                    .augmentationResult(augmentationResult)
-                                    .userMessageTemplate(userMessageTemplate)
-                                    .variables(templateVariables)
-                                    .invocationContext(invocationContext)
-                                    .aiServiceListenerRegistrar(context.eventListenerRegistrar)
-                                    .build())
+                    .commonGuardrailParams(outputGuardrailParams)
                     .build();
             return new AiServiceTokenStream(aiServiceTokenStreamParams);
         }
@@ -472,14 +465,7 @@ public class AiServiceMethodImplementationSupport {
                                 new OutputGuardrailStreamingMapper(
                                         guardrailService,
                                         methodCreateInfo,
-                                        GuardrailRequestParams.builder()
-                                                .chatMemory(committableChatMemory)
-                                                .augmentationResult(augmentationResult)
-                                                .userMessageTemplate(userMessageTemplate)
-                                                .variables(templateVariables)
-                                                .invocationContext(invocationContext)
-                                                .aiServiceListenerRegistrar(context.eventListenerRegistrar)
-                                                .build(),
+                                        outputGuardrailParams,
                                         isStringMulti))
                         .onFailure(GuardrailsSupport::isOutputGuardrailRetry)
                         .retry()
@@ -609,15 +595,7 @@ public class AiServiceMethodImplementationSupport {
         ChatResponse finalModelResponse = response;
 
         var guardrailResult = GuardrailsSupport.executeOutputGuardrails(guardrailService, methodCreateInfo, response,
-                chatExecutor,
-                GuardrailRequestParams.builder()
-                        .chatMemory(committableChatMemory)
-                        .augmentationResult(augmentationResult)
-                        .userMessageTemplate(userMessageTemplate)
-                        .variables(templateVariables)
-                        .invocationContext(invocationContext)
-                        .aiServiceListenerRegistrar(context.eventListenerRegistrar)
-                        .build());
+                chatExecutor, outputGuardrailParams);
 
         if (guardrailResult instanceof ChatResponse guardrailChatResponse) {
             AiMessage validatedAiMessage = guardrailChatResponse.aiMessage();
@@ -1589,19 +1567,6 @@ public class AiServiceMethodImplementationSupport {
         public void execute(Runnable command) {
             delegate.execute(threadContext.contextualRunnable(command));
         }
-    }
-
-    private static boolean isImmediateReturnTool(String toolName, ToolExecutor toolExecutor,
-            Set<String> immediateReturnToolNames) {
-        // Check if the executor itself declares immediate return behavior
-        if (toolExecutor instanceof QuarkusToolExecutor quarkusExecutor) {
-            if (quarkusExecutor.returnBehavior() == ReturnBehavior.IMMEDIATE) {
-                return true;
-            }
-        }
-
-        // Otherwise, check if the tool name is in the immediate return set
-        return immediateReturnToolNames.contains(toolName);
     }
 
     private static CommittableChatMemory determineCommittableChatMemory(ChatMemory chatMemory,

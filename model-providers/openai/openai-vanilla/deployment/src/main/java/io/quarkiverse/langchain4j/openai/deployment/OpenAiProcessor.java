@@ -72,7 +72,6 @@ public class OpenAiProcessor {
 
     private static final String FEATURE = "langchain4j-openai";
     private static final String PROVIDER = "openai";
-    private static final String OPEN_AI_EMBEDDING_DESERIALIZER = "dev.langchain4j.model.openai.internal.embedding.OpenAiEmbeddingDeserializer";
 
     private static final DotName OPENAI_CHAT_MODEL_BUILDER = DotName
             .createSimple(OpenAiChatModel.OpenAiChatModelBuilder.class);
@@ -332,7 +331,6 @@ public class OpenAiProcessor {
                         QuarkusOpenAiDecisionModelBuilderFactory.class.getName()));
         reflectiveClassProducer
                 .produce(ReflectiveClassBuildItem.builder(PropertyNamingStrategies.SnakeCaseStrategy.class).build());
-        reflectiveClassProducer.produce(ReflectiveClassBuildItem.builder(OPEN_AI_EMBEDDING_DESERIALIZER).build());
         reflectiveClassProducer.produce(ReflectiveClassBuildItem
                 .builder(OpenAiResponsesChatModel.class, OpenAiResponsesStreamingChatModel.class)
                 .methods().fields().build());

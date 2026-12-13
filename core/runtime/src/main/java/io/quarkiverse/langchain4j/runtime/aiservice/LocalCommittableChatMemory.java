@@ -28,10 +28,7 @@ class LocalCommittableChatMemory implements CommittableChatMemory {
     @Override
     public void add(ChatMessage message) {
         if (message instanceof SystemMessage) {
-            Optional<SystemMessage> existing = messages.stream()
-                    .filter(m -> m instanceof SystemMessage)
-                    .map(m -> (SystemMessage) m)
-                    .findAny();
+            Optional<SystemMessage> existing = SystemMessage.findFirst(messages);
             if (existing.isPresent()) {
                 if (existing.get().equals(message)) {
                     return;

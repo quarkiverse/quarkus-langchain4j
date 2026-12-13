@@ -168,16 +168,6 @@ public class OllamaRecorder {
 
         if (ollamaConfig.enableIntegration()) {
             EmbeddingModelConfig embeddingModelConfig = ollamaConfig.embeddingModel();
-            Options.Builder optionsBuilder = Options.builder()
-                    .temperature(embeddingModelConfig.temperature())
-                    .topK(embeddingModelConfig.topK())
-                    .topP(embeddingModelConfig.topP())
-                    .numPredict(embeddingModelConfig.numPredict());
-
-            if (embeddingModelConfig.stop().isPresent()) {
-                optionsBuilder.stop(embeddingModelConfig.stop().get());
-            }
-
             var builder = OllamaEmbeddingModel.builder()
                     .baseUrl(ollamaConfig.baseUrl().orElse(DEFAULT_BASE_URL))
                     .tlsConfigurationName(ollamaConfig.tlsConfigurationName().orElse(null))
