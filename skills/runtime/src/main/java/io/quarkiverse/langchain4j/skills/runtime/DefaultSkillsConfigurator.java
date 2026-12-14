@@ -1,13 +1,16 @@
 package io.quarkiverse.langchain4j.skills.runtime;
 
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 
+import dev.langchain4j.service.tool.AiServiceTool;
 import dev.langchain4j.service.tool.ToolProvider;
 import dev.langchain4j.skills.Skill;
 import dev.langchain4j.skills.Skills;
@@ -28,6 +31,27 @@ public class DefaultSkillsConfigurator implements SkillsConfigurator {
         }
         List<Skill> filtered = filterAndValidate(skillNames);
         return Skills.from(filtered).toolProvider();
+    }
+
+    @Override
+    public ToolProvider createToolProvider(List<String> skillNames,
+            Map<String, List<AiServiceTool>> skillTools) {
+        if (skillTools.isEmpty()) {
+            return createToolProvider(skillNames);
+        }
+        List<Skill> skills = skillNames == null || skillNames.isEmpty() ? skillsToolProvider.getAllSkills()
+                : filterAndValidate(skillNames);
+        Set<String> unknown = new HashSet<>(skillTools.keySet());
+        List<Skill> withTools = new ArrayList<>(skills.size());
+        for (Skill skill : skills) {
+            unknown.remove(skill.name());
+            List<AiServiceTool> tools = skillTools.get(skill.name());
+            withTools.add(tools == null ? skill : new SkillWithTools(skill, tools));
+        }
+        if (!unknown.isEmpty()) {
+            throw new IllegalArgumentException("Unknown skill name(s) in @SkillToolBox: " + unknown);
+        }
+        return Skills.from(withTools).toolProvider();
     }
 
     @Override
