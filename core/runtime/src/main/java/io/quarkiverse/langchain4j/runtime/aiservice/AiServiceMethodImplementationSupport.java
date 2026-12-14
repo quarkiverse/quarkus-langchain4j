@@ -386,17 +386,23 @@ public class AiServiceMethodImplementationSupport {
             effectiveSkillNames = ((QuarkusAiServiceContext) context).classLevelSkillNames;
         }
         String skillsSystemMessage = null;
-        if (effectiveSkillNames != null) {
-            SkillsConfigurator configurator = Arc.container().select(SkillsConfigurator.class).get();
-            ToolProviderRequest skillsRequest = new QuarkusToolProviderRequest(invocationContext, userMessage,
-                    continuedMethod.getMcpClientNames());
-            ToolProviderResult skillsResult = configurator.createToolProvider(effectiveSkillNames)
-                    .provideTools(skillsRequest);
-            for (ToolSpecification spec : skillsResult.tools().keySet()) {
-                toolSpecifications.add(spec);
-                toolExecutors.put(spec.name(), skillsResult.tools().get(spec));
+        SkillsConfigurator skillsConfigurator = effectiveSkillNames == null ? null
+                : Arc.container().select(SkillsConfigurator.class).get();
+        ToolProvider skillsToolProvider = skillsConfigurator == null ? null
+                : skillsConfigurator.createToolProvider(effectiveSkillNames);
+        boolean dynamicToolProvider = context.hasDynamicToolProvider()
+                || (skillsToolProvider != null && skillsToolProvider.isDynamic());
+        if (skillsToolProvider != null) {
+            if (!skillsToolProvider.isDynamic()) {
+                ToolProviderRequest skillsRequest = new QuarkusToolProviderRequest(invocationContext, userMessage,
+                        continuedMethod.getMcpClientNames());
+                ToolProviderResult skillsResult = skillsToolProvider.provideTools(skillsRequest);
+                for (ToolSpecification spec : skillsResult.tools().keySet()) {
+                    toolSpecifications.add(spec);
+                    toolExecutors.put(spec.name(), skillsResult.tools().get(spec));
+                }
             }
-            skillsSystemMessage = configurator.buildSkillsSystemMessage(effectiveSkillNames);
+            skillsSystemMessage = skillsConfigurator.buildSkillsSystemMessage(effectiveSkillNames);
         }
 
         // the user message before RAG augmentation; it is what gets stored in the chat memory when
@@ -505,7 +511,7 @@ public class AiServiceMethodImplementationSupport {
             // the token stream decides about the tool calls itself, and runs a suspended round as it was decided
             ToolServiceContext tokenStreamToolServiceContext = createToolServiceContext(context, continuedMethod,
                     invocationContext, originalUserMessage, messagesToSend, toolSpecifications, toolExecutors,
-                    toolReturnBehaviors, providedTools, null);
+                    toolReturnBehaviors, providedTools, skillsToolProvider, null);
             if (resuming) {
                 prepareStreamedResume(context, toolApprovalResponse, tokenStreamToolServiceContext, messagesToSend,
                         memoryId);
@@ -515,7 +521,7 @@ public class AiServiceMethodImplementationSupport {
                     augmentationResult,
                     new ToolExecutionDispatchingStreamingChatModel(
                             context.effectiveStreamingChatModel(methodCreateInfo, methodArgs), context, methodCreateInfo,
-                            toolExecutors, null, false, null))
+                            toolExecutors, dynamicToolProvider, null, false, null))
                     .toolApprovalResponse(toolApprovalResponse)
                     .methodKey(continuedMethod)
                     .commonGuardrailParams(outputGuardrailParams)
@@ -535,10 +541,10 @@ public class AiServiceMethodImplementationSupport {
             List<ToolSpecification> invocationToolSpecifications = toolSpecifications;
             Map<String, ToolExecutor> invocationToolExecutors = toolExecutors;
             Multi<?> stream = new TokenStreamMulti(context, invocationContext, methodCreateInfo, methodArgs,
-                    invocationToolExecutors, augmentationResult != null,
+                    invocationToolExecutors, dynamicToolProvider, augmentationResult != null,
                     // the dynamic tool providers are re-evaluated where the tools are executed, and may block,
                     // and so may the tool call policy and the chat memory when a suspension is taken off
-                    continuedMethod.isSwitchToWorkerThreadForToolExecution() || context.hasDynamicToolProvider()
+                    continuedMethod.isSwitchToWorkerThreadForToolExecution() || dynamicToolProvider
                             || toolApprovalActive,
                     isRunningOnWorkerThread,
                     new TokenStreamMulti.TokenStreamFactory() {
@@ -547,7 +553,7 @@ public class AiServiceMethodImplementationSupport {
                                 AtomicBoolean cancelled) {
                             ToolServiceContext toolServiceContext = createToolServiceContext(context, continuedMethod,
                                     invocationContext, originalUserMessage, messagesToSend, invocationToolSpecifications,
-                                    invocationToolExecutors, toolReturnBehaviors, providedTools, cancelled);
+                                    invocationToolExecutors, toolReturnBehaviors, providedTools, skillsToolProvider, cancelled);
                             if (resuming) {
                                 prepareStreamedResume(context, toolApprovalResponse, toolServiceContext, messagesToSend,
                                         memoryId);
@@ -594,7 +600,7 @@ public class AiServiceMethodImplementationSupport {
 
         ToolServiceContext toolServiceContext = createToolServiceContext(context, continuedMethod, invocationContext,
                 originalUserMessage, messagesToSend, toolSpecifications, toolExecutors, toolReturnBehaviors, providedTools,
-                null);
+                skillsToolProvider, null);
 
         ChatModel chatModel = context.effectiveChatModel(methodCreateInfo, methodArgs);
         Function<ChatRequest, ChatResponse> chatModelInvoker = new Function<ChatRequest, ChatResponse>() {
@@ -816,6 +822,8 @@ public class AiServiceMethodImplementationSupport {
      *
      * @param toolReturnBehaviors the return behaviours of the tools of the tool providers, to which the ones of the other
      *        tools of the invocation are added
+     * @param skillsToolProvider the tool provider of the skills of {@code @Skills}, or {@code null}; it is evaluated
+     *        again before each request when it is dynamic, as it is when a skill has tools of its own
      * @param cancelled set when the invocation is cancelled, after which its tools are not executed any more, or
      *        {@code null} if the invocation cannot be cancelled
      */
@@ -823,7 +831,7 @@ public class AiServiceMethodImplementationSupport {
             AiServiceMethodCreateInfo methodCreateInfo, InvocationContext invocationContext, UserMessage userMessage,
             List<ChatMessage> messages, List<ToolSpecification> toolSpecifications,
             Map<String, ToolExecutor> toolExecutors, Map<String, ReturnBehavior> toolReturnBehaviors,
-            Map<String, AiServiceTool> providedTools, AtomicBoolean cancelled) {
+            Map<String, AiServiceTool> providedTools, ToolProvider skillsToolProvider, AtomicBoolean cancelled) {
         Map<String, ToolSpecification> toolSpecificationsByName = new HashMap<>();
         for (ToolSpecification toolSpecification : toolSpecifications) {
             toolSpecificationsByName.put(toolSpecification.name(), toolSpecification);
@@ -869,6 +877,10 @@ public class AiServiceMethodImplementationSupport {
                 dynamicToolProviders.add(new InvocationToolProvider(toolProvider, userMessage,
                         methodCreateInfo.getMcpClientNames(), toolReturnBehaviors, cancelled));
             }
+        }
+        if (skillsToolProvider != null && skillsToolProvider.isDynamic()) {
+            dynamicToolProviders.add(new InvocationToolProvider(skillsToolProvider, userMessage,
+                    methodCreateInfo.getMcpClientNames(), toolReturnBehaviors, cancelled));
         }
         ToolServiceContext toolServiceContext = ToolServiceContext.builder()
                 .effectiveTools(toolSpecifications)

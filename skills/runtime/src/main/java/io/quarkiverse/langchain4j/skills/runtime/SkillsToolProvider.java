@@ -30,6 +30,11 @@ public class SkillsToolProvider implements ToolProvider {
         return delegate.provideTools(request);
     }
 
+    @Override
+    public boolean isDynamic() {
+        return delegate.isDynamic();
+    }
+
     public Skills getSkills() {
         return skills;
     }
