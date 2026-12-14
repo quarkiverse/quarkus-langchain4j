@@ -10,6 +10,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletionException;
 import java.util.function.BiFunction;
+import java.util.regex.Pattern;
 
 import org.jboss.logging.Logger;
 
@@ -29,11 +30,20 @@ import io.quarkiverse.langchain4j.runtime.prompt.Mappable;
 import io.quarkus.virtual.threads.VirtualThreadsRecorder;
 import io.smallrye.mutiny.Uni;
 import tools.jackson.core.JacksonException;
+import tools.jackson.core.json.JsonReadFeature;
 import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectReader;
 
 public class QuarkusToolExecutor implements ToolExecutor {
 
     private static final Logger log = Logger.getLogger(QuarkusToolExecutor.class);
+
+    // same normalization upstream's ToolArgumentsParser (formerly ToolExecutionRequestUtil) applies
+    // when the arguments the LLM produced are not valid JSON at the first attempt. Trailing commas are
+    // not stripped with a regex (that would also eat a ",]" inside a string value) but tolerated by
+    // Jackson itself through JsonReadFeature.ALLOW_TRAILING_COMMA during the retry.
+    private static final Pattern LEADING_TRAILING_QUOTE_PATTERN = Pattern.compile("^\"|\"$");
+    private static final Pattern ESCAPED_QUOTE_PATTERN = Pattern.compile("\\\\\"");
 
     private final Context context;
 
@@ -226,13 +236,23 @@ public class QuarkusToolExecutor implements ToolExecutor {
         Set<String> presentKeys;
         try {
             log.debugv("Attempting to convert {0} JSON string into args map", argumentsJsonStr);
-            argumentsFromRequest = convertJsonToArguments(argumentsJsonStr);
-            presentKeys = parseRawJsonKeys(argumentsJsonStr);
+            argumentsFromRequest = convertJsonToArguments(argumentsJsonStr, false);
+            presentKeys = parseRawJsonKeys(argumentsJsonStr, false);
             log.debugv("Converted {0} JSON string into args map {1}", argumentsJsonStr, argumentsFromRequest);
         } catch (JacksonException e) {
-            log.error(e);
-            invalidMethodParams(argumentsJsonStr);
-            return null; //keep the compiler happy
+            // LLMs sometimes emit slightly malformed JSON: a trailing comma before the closing brace, or the whole
+            // object wrapped in a string (possibly with the inner quotes escaped). Upstream's DefaultToolExecutor
+            // normalizes the string and parses it once more before giving up, so do the same.
+            String normalizedJsonStr = normalizeJsonString(argumentsJsonStr);
+            try {
+                log.debugv("Retrying to convert normalized {0} JSON string into args map", normalizedJsonStr);
+                argumentsFromRequest = convertJsonToArguments(normalizedJsonStr, true);
+                presentKeys = parseRawJsonKeys(normalizedJsonStr, true);
+            } catch (JacksonException retryException) {
+                log.error(e);
+                invalidMethodParams(argumentsJsonStr);
+                return null; //keep the compiler happy
+            }
         }
 
         Map<String, String> defaultValues = methodMetadata.getParameterDefaultValues();
@@ -316,12 +336,28 @@ public class QuarkusToolExecutor implements ToolExecutor {
         }
     }
 
-    private Set<String> parseRawJsonKeys(String argumentsJsonStr) {
+    private Set<String> parseRawJsonKeys(String argumentsJsonStr, boolean allowTrailingComma) {
         if (argumentsJsonStr == null || argumentsJsonStr.isEmpty()) {
             return Collections.emptySet();
         }
-        Map<String, Object> raw = QuarkusJsonCodecFactory.ObjectMapperHolder.MAPPER.readValue(argumentsJsonStr, MAP_TYPE_REF);
+        Map<String, Object> raw = reader(allowTrailingComma).forType(MAP_TYPE_REF).readValue(argumentsJsonStr);
+        if (raw == null) {
+            // the JSON literal null: no arguments, so no keys either
+            return Collections.emptySet();
+        }
         return raw.keySet();
+    }
+
+    /**
+     * The first parse attempt is strict; the retry after a failed parse additionally tolerates a trailing comma
+     * before a closing brace or bracket, which Jackson handles without touching commas inside string values.
+     */
+    private static ObjectReader reader(boolean allowTrailingComma) {
+        ObjectReader reader = QuarkusJsonCodecFactory.ObjectMapperHolder.MAPPER.reader();
+        if (allowTrailingComma) {
+            reader = reader.with(JsonReadFeature.ALLOW_TRAILING_COMMA);
+        }
+        return reader;
     }
 
     public static Object parseDefaultValue(String defaultValue, String parameterName, Class<?> parameterClass) {
@@ -362,12 +398,27 @@ public class QuarkusToolExecutor implements ToolExecutor {
         return Json.fromJson(defaultValue, parameterClass);
     }
 
-    private Map<String, Object> convertJsonToArguments(String argumentsJsonStr) {
+    private Map<String, Object> convertJsonToArguments(String argumentsJsonStr, boolean allowTrailingComma) {
         if (argumentsJsonStr == null || argumentsJsonStr.isEmpty()) {
             return Collections.emptyMap();
         }
-        Mappable mappable = QuarkusJsonCodecFactory.ObjectMapperHolder.MAPPER.readValue(argumentsJsonStr, loadMapperClass());
+        Mappable mappable = reader(allowTrailingComma).forType(loadMapperClass()).readValue(argumentsJsonStr);
+        if (mappable == null) {
+            // the JSON literal null, which upstream treats as "no arguments" as well
+            return Collections.emptyMap();
+        }
         return mappable.obtainFieldValuesMap();
+    }
+
+    /**
+     * Removes the quotes surrounding the whole arguments string and unescapes the double quotes inside it.
+     */
+    private static String normalizeJsonString(String arguments) {
+        if (arguments == null || arguments.isEmpty()) {
+            return arguments;
+        }
+        String withoutSurroundingQuotes = LEADING_TRAILING_QUOTE_PATTERN.matcher(arguments).replaceAll("");
+        return ESCAPED_QUOTE_PATTERN.matcher(withoutSurroundingQuotes).replaceAll("\"");
     }
 
     @SuppressWarnings("unchecked")
