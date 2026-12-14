@@ -1,5 +1,8 @@
 package io.quarkiverse.langchain4j.runtime.aiservice;
 
+import static dev.langchain4j.internal.Exceptions.runtime;
+
+import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Function;
 
@@ -11,6 +14,7 @@ import dev.langchain4j.model.chat.ChatExchange;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.request.ChatRequestParameters;
 import dev.langchain4j.model.chat.response.ChatResponse;
+import dev.langchain4j.service.tool.ToolExecution;
 import dev.langchain4j.service.tool.ToolServiceContext;
 import dev.langchain4j.service.tool.ToolServiceResult;
 
@@ -24,6 +28,10 @@ import dev.langchain4j.service.tool.ToolServiceResult;
  * <p>
  * Like the reprompt, the messages of this tool loop are not added to the chat memory: the answer that the output
  * guardrails accept replaces the last AI message of the memory.
+ * <p>
+ * The tool loops of the reprompts are part of the invocation: they share its limit on tool calling round trips, and
+ * their tool executions are reported with those of the invocation. A tool that returns immediately ends the invocation,
+ * as it does outside a reprompt.
  */
 final class ToolAwareRepromptExecutor implements ChatExecutor {
 
@@ -35,16 +43,25 @@ final class ToolAwareRepromptExecutor implements ChatExecutor {
     private final InvocationContext invocationContext;
     private final ToolServiceContext toolServiceContext;
     private final Function<ChatRequest, ChatResponse> chatModelInvoker;
+    private final ToolServiceResult invocationResult;
+    private final int maxRoundTrips;
+    private int roundTrips;
+    private final List<ToolExecution> repromptToolExecutions = new ArrayList<>();
+    private final List<ChatResponse> repromptIntermediateResponses = new ArrayList<>();
 
     /**
      * @param delegate the executor that sends the reprompt to the model
      * @param parameters the parameters of the requests that follow a round of tools
      * @param chatModelInvoker what calls the model with the results of a round of tools, like in the tool loop of the
      *        invocation
+     * @param invocationResult the result of the tool loop of the invocation, which gave the answer to validate
+     * @param roundTrips the round trips that the tool loop of the invocation made, one for each response of the model
+     *        that it handled
      */
     ToolAwareRepromptExecutor(ChatExecutor delegate, QuarkusAiServiceContext context, String aiServiceName,
             Object memoryId, ChatRequestParameters parameters, InvocationContext invocationContext,
-            ToolServiceContext toolServiceContext, Function<ChatRequest, ChatResponse> chatModelInvoker) {
+            ToolServiceContext toolServiceContext, Function<ChatRequest, ChatResponse> chatModelInvoker,
+            ToolServiceResult invocationResult, int roundTrips) {
         this.delegate = delegate;
         this.context = context;
         this.aiServiceName = aiServiceName;
@@ -53,6 +70,9 @@ final class ToolAwareRepromptExecutor implements ChatExecutor {
         this.invocationContext = invocationContext;
         this.toolServiceContext = toolServiceContext;
         this.chatModelInvoker = chatModelInvoker;
+        this.invocationResult = invocationResult;
+        this.maxRoundTrips = context.toolService.maxToolCallingRoundTrips();
+        this.roundTrips = roundTrips;
     }
 
     @Override
@@ -70,22 +90,102 @@ final class ToolAwareRepromptExecutor implements ChatExecutor {
         ChatExchange reprompt = delegate.exchange(chatMessages);
         ChatResponse response = reprompt.response();
         if (!response.aiMessage().hasToolExecutionRequests()) {
+            // a reprompt that the model answers without tools is bounded by the retries of the guardrails instead
             return reprompt;
         }
         // the limit applies to every response of the invocation, and the model invoker only checks the responses of
         // the tool loop
         AiServiceMethodImplementationSupport.ensureToolCallsWithinLimit(context, response);
+        // the tool loop handles this response, so it is a round trip of the invocation
+        countRoundTrip();
 
         ToolServiceResult toolServiceResult = context.toolService.executeInferenceAndToolsLoop(context, memoryId,
-                response, parameters, chatMessages, null, invocationContext, toolServiceContext, chatModelInvoker);
+                response, parameters, chatMessages, null, invocationContext, toolServiceContext,
+                new Function<ChatRequest, ChatResponse>() {
+                    @Override
+                    public ChatResponse apply(ChatRequest request) {
+                        // the tool loop of LangChain4j has a limit of its own, which starts again with each loop
+                        countRoundTrip();
+                        return chatModelInvoker.apply(request);
+                    }
+                });
         if (toolServiceResult.toolApprovalRequest() != null) {
             // the reprompt is not stored, so the invocation cannot be suspended and resumed later from the chat memory
             throw new UnsupportedFeatureException("The model of the AI service '" + aiServiceName
                     + "' called a tool that requires approval while an output guardrail reprompted it. A reprompt cannot"
                     + " suspend the invocation, so the invocation fails instead of running the call without approval");
         }
+        repromptToolExecutions.addAll(toolServiceResult.toolExecutions());
+        repromptIntermediateResponses.addAll(toolServiceResult.intermediateResponses());
+        if (toolServiceResult.immediateToolReturn()) {
+            // There is no answer for the guardrails to validate, and reprompting again would run the tool again. The
+            // invocation ends with the result of the tool, as it does when no guardrail reprompted.
+            throw new ImmediateToolReturn(ToolServiceResult.builder()
+                    .intermediateResponses(intermediateResponses())
+                    .finalResponse(toolServiceResult.finalResponse())
+                    .toolExecutions(toolExecutions())
+                    .aggregateTokenUsage(invocationResult.aggregateTokenUsage())
+                    .immediateToolReturn(true)
+                    .build());
+        }
         ChatRequest lastRequest = toolServiceResult.lastChatRequest() != null ? toolServiceResult.lastChatRequest()
                 : reprompt.request();
         return new ChatExchange(lastRequest, toolServiceResult.aggregateResponse());
+    }
+
+    /**
+     * The tool executions of the invocation, in the order in which they ran: those of the tool loop of the invocation,
+     * then those of the reprompts.
+     */
+    List<ToolExecution> toolExecutions() {
+        if (repromptToolExecutions.isEmpty()) {
+            return invocationResult.toolExecutions();
+        }
+        List<ToolExecution> toolExecutions = new ArrayList<>(invocationResult.toolExecutions());
+        toolExecutions.addAll(repromptToolExecutions);
+        return toolExecutions;
+    }
+
+    /**
+     * The responses of the model with tool execution requests that the invocation handled, in order, those of the
+     * reprompts included.
+     */
+    List<ChatResponse> intermediateResponses() {
+        if (repromptIntermediateResponses.isEmpty()) {
+            return invocationResult.intermediateResponses();
+        }
+        List<ChatResponse> intermediateResponses = new ArrayList<>(invocationResult.intermediateResponses());
+        intermediateResponses.addAll(repromptIntermediateResponses);
+        return intermediateResponses;
+    }
+
+    private void countRoundTrip() {
+        // the same limit as in the tool loop of LangChain4j, where a negative one is never reached
+        if (maxRoundTrips >= 0 && ++roundTrips > maxRoundTrips) {
+            throw runtime("Something is wrong, exceeded %s tool calling round trips (maxToolCallingRoundTrips)",
+                    maxRoundTrips);
+        }
+    }
+
+    /**
+     * Thrown through the output guardrails when a tool that the model called in reply to a reprompt returned
+     * immediately, which ends the invocation.
+     */
+    static final class ImmediateToolReturn extends RuntimeException {
+
+        private final transient ToolServiceResult toolServiceResult;
+
+        private ImmediateToolReturn(ToolServiceResult toolServiceResult) {
+            super(null, null, false, false);
+            this.toolServiceResult = toolServiceResult;
+        }
+
+        /**
+         * The result of the tool loop that ended the invocation, with the tool executions and the intermediate
+         * responses of the whole invocation.
+         */
+        ToolServiceResult toolServiceResult() {
+            return toolServiceResult;
+        }
     }
 }

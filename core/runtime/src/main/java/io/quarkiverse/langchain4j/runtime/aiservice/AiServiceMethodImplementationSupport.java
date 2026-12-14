@@ -47,6 +47,7 @@ import org.eclipse.microprofile.context.ThreadContext;
 import org.jboss.logging.Logger;
 
 import dev.langchain4j.agent.tool.ReturnBehavior;
+import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.data.audio.Audio;
 import dev.langchain4j.data.image.Image;
@@ -58,6 +59,7 @@ import dev.langchain4j.data.message.ImageContent;
 import dev.langchain4j.data.message.PdfFileContent;
 import dev.langchain4j.data.message.SystemMessage;
 import dev.langchain4j.data.message.TextContent;
+import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.data.message.VideoContent;
 import dev.langchain4j.data.pdf.PdfFile;
@@ -692,46 +694,8 @@ public class AiServiceMethodImplementationSupport {
         }
 
         if (toolServiceResult.immediateToolReturn()) {
-            if (!TypeUtil.isResult(returnType)) {
-                // Resolve the value first: an unresolvable return type is a configuration error, and the
-                // messages of a failed invocation are not committed, like on every other failure path.
-                // The value comes from the round that ended the loop, also when rounds of other tools preceded it.
-                List<ToolExecution> lastRoundToolExecutions = lastRoundToolExecutions(toolServiceResult);
-                List<ReturnBehavior> returnBehaviors = new ArrayList<>(lastRoundToolExecutions.size());
-                for (ToolExecution toolExecution : lastRoundToolExecutions) {
-                    returnBehaviors.add(
-                            toolReturnBehaviors.getOrDefault(toolExecution.request().name(), ReturnBehavior.TO_LLM));
-                }
-                Object immediateReturnValue = resolveImmediateReturnValue(returnType, returnBehaviors,
-                        lastRoundToolExecutions, methodCreateInfo);
-                // The tool deliberately ended the conversation turn, so this is a success path: persist the
-                // messages added during the tool loop and report completion, exactly like the Result<T> path below.
-                committableChatMemory.commit();
-                context.eventListenerRegistrar.fireEvent(
-                        AiServiceCompletedEvent.builder()
-                                .invocationContext(invocationContext)
-                                .result(immediateReturnValue)
-                                .build());
-                return immediateReturnValue;
-            }
-            committableChatMemory.commit();
-            var result = Result.builder()
-                    .content(null)
-                    .tokenUsage(toolServiceResult.aggregateTokenUsage())
-                    .sources(augmentationResult == null ? null : augmentationResult.contents())
-                    .finishReason(FinishReason.TOOL_EXECUTION)
-                    .toolExecutions(toolServiceResult.toolExecutions())
-                    .intermediateResponses(toolServiceResult.intermediateResponses())
-                    .finalResponse(toolServiceResult.finalResponse())
-                    .build();
-
-            context.eventListenerRegistrar.fireEvent(
-                    AiServiceCompletedEvent.builder()
-                            .invocationContext(invocationContext)
-                            .result(result)
-                            .build());
-
-            return result;
+            return immediateToolReturn(context, invocationContext, methodCreateInfo, returnType, toolReturnBehaviors,
+                    committableChatMemory, augmentationResult, toolServiceResult);
         }
 
         ChatResponse response = toolServiceResult.finalResponse();
@@ -742,12 +706,37 @@ public class AiServiceMethodImplementationSupport {
         // holds as well.
         ChatResponse finalModelResponse = response;
 
+        // the tool loop handled a response for each round of tools and the final one, and on a resume the suspended one
+        int roundTrips = toolServiceResult.intermediateResponses().size() + (resuming ? 2 : 1);
         // the model can answer a reprompt with tool execution requests, which the guardrails must not validate
-        ChatExecutor repromptExecutor = new ToolAwareRepromptExecutor(chatExecutor, context,
+        ToolAwareRepromptExecutor repromptExecutor = new ToolAwareRepromptExecutor(chatExecutor, context,
                 continuedMethod.getInterfaceName(), memoryId, parametersAfterToolExecution, invocationContext,
-                toolServiceContext, chatModelInvoker);
-        var guardrailResult = GuardrailsSupport.executeOutputGuardrails(guardrailService, continuedMethod, response,
-                repromptExecutor, outputGuardrailParams);
+                toolServiceContext, chatModelInvoker, toolServiceResult, roundTrips);
+        Object guardrailResult;
+        try {
+            guardrailResult = GuardrailsSupport.executeOutputGuardrails(guardrailService, continuedMethod, response,
+                    repromptExecutor, outputGuardrailParams);
+        } catch (ToolAwareRepromptExecutor.ImmediateToolReturn e) {
+            ToolServiceResult repromptResult = e.toolServiceResult();
+            // The chat memory gets the tool calls that ended the invocation and their results in place of the answer
+            // that the guardrails rejected, as if the model had made those calls instead.
+            AiMessage toolCalls = repromptResult.finalResponse().aiMessage();
+            committableChatMemory.replaceLastAiMessage(toolCalls);
+            List<ToolExecution> lastRoundToolExecutions = lastRoundToolExecutions(repromptResult);
+            for (int i = 0; i < lastRoundToolExecutions.size(); i++) {
+                ToolExecutionRequest request = toolCalls.toolExecutionRequests().get(i);
+                ToolExecution toolExecution = lastRoundToolExecutions.get(i);
+                committableChatMemory.add(ToolExecutionResultMessage.builder()
+                        .id(request.id())
+                        .toolName(request.name())
+                        .contents(toolExecution.resultContents())
+                        .isError(toolExecution.hasFailed())
+                        .attributes(toolExecution.attributes())
+                        .build());
+            }
+            return immediateToolReturn(context, invocationContext, methodCreateInfo, returnType, toolReturnBehaviors,
+                    committableChatMemory, augmentationResult, repromptResult);
+        }
 
         if (guardrailResult instanceof ChatResponse guardrailChatResponse) {
             AiMessage validatedAiMessage = guardrailChatResponse.aiMessage();
@@ -787,8 +776,8 @@ public class AiServiceMethodImplementationSupport {
                     .tokenUsage(toolServiceResult.aggregateTokenUsage())
                     .sources(augmentationResult == null ? null : augmentationResult.contents())
                     .finishReason(response.finishReason())
-                    .toolExecutions(toolServiceResult.toolExecutions())
-                    .intermediateResponses(toolServiceResult.intermediateResponses())
+                    .toolExecutions(repromptExecutor.toolExecutions())
+                    .intermediateResponses(repromptExecutor.intermediateResponses())
                     .finalResponse(finalModelResponse)
                     .build();
 
@@ -958,6 +947,56 @@ public class AiServiceMethodImplementationSupport {
         if (toolCalls > limit) {
             throw new ToolCallsLimitExceededException(limit, toolCalls);
         }
+    }
+
+    /**
+     * Ends an invocation whose tool loop a tool with an immediate return ended. The method returns the {@code Result} of
+     * the loop, or the value that the tools returned.
+     */
+    private static Object immediateToolReturn(QuarkusAiServiceContext context, InvocationContext invocationContext,
+            AiServiceMethodCreateInfo methodCreateInfo, Type returnType, Map<String, ReturnBehavior> toolReturnBehaviors,
+            CommittableChatMemory committableChatMemory, AugmentationResult augmentationResult,
+            ToolServiceResult toolServiceResult) {
+        if (!TypeUtil.isResult(returnType)) {
+            // Resolve the value first: an unresolvable return type is a configuration error, and the
+            // messages of a failed invocation are not committed, like on every other failure path.
+            // The value comes from the round that ended the loop, also when rounds of other tools preceded it.
+            List<ToolExecution> lastRoundToolExecutions = lastRoundToolExecutions(toolServiceResult);
+            List<ReturnBehavior> returnBehaviors = new ArrayList<>(lastRoundToolExecutions.size());
+            for (ToolExecution toolExecution : lastRoundToolExecutions) {
+                returnBehaviors.add(
+                        toolReturnBehaviors.getOrDefault(toolExecution.request().name(), ReturnBehavior.TO_LLM));
+            }
+            Object immediateReturnValue = resolveImmediateReturnValue(returnType, returnBehaviors,
+                    lastRoundToolExecutions, methodCreateInfo);
+            // The tool deliberately ended the conversation turn, so this is a success path: persist the
+            // messages added during the tool loop and report completion, exactly like the Result<T> path below.
+            committableChatMemory.commit();
+            context.eventListenerRegistrar.fireEvent(
+                    AiServiceCompletedEvent.builder()
+                            .invocationContext(invocationContext)
+                            .result(immediateReturnValue)
+                            .build());
+            return immediateReturnValue;
+        }
+        committableChatMemory.commit();
+        var result = Result.builder()
+                .content(null)
+                .tokenUsage(toolServiceResult.aggregateTokenUsage())
+                .sources(augmentationResult == null ? null : augmentationResult.contents())
+                .finishReason(FinishReason.TOOL_EXECUTION)
+                .toolExecutions(toolServiceResult.toolExecutions())
+                .intermediateResponses(toolServiceResult.intermediateResponses())
+                .finalResponse(toolServiceResult.finalResponse())
+                .build();
+
+        context.eventListenerRegistrar.fireEvent(
+                AiServiceCompletedEvent.builder()
+                        .invocationContext(invocationContext)
+                        .result(result)
+                        .build());
+
+        return result;
     }
 
     /**

@@ -21,6 +21,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 
+import dev.langchain4j.agent.tool.ReturnBehavior;
 import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.AiMessage;
@@ -35,8 +36,11 @@ import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
+import dev.langchain4j.model.output.FinishReason;
 import dev.langchain4j.service.MemoryId;
+import dev.langchain4j.service.Result;
 import dev.langchain4j.service.guardrail.OutputGuardrails;
+import dev.langchain4j.service.tool.ToolExecution;
 import io.quarkiverse.langchain4j.RegisterAiService;
 import io.quarkiverse.langchain4j.runtime.ToolCallsLimitExceededException;
 import io.quarkus.test.QuarkusExtensionTest;
@@ -52,9 +56,10 @@ public class OutputGuardrailRepromptWithToolCallTest {
             .withApplicationRoot(new Consumer<JavaArchive>() {
                 @Override
                 public void accept(JavaArchive root) {
-                    root.addClasses(OrderAssistant.class, LimitedOrderAssistant.class, OrderTools.class,
-                            TrackingNumberRequired.class, ParcelTrackingNumbersRequired.class, OneWordRequired.class,
-                            OrderModel.class, OrderModelSupplier.class, Memories.class);
+                    root.addClasses(OrderAssistant.class, LimitedOrderAssistant.class, ImmediateOrderAssistant.class,
+                            ThreeRoundTripsAssistant.class, FourRoundTripsAssistant.class, OrderTools.class,
+                            ImmediateOrderTools.class, TrackingNumberRequired.class, ParcelTrackingNumbersRequired.class,
+                            OneWordRequired.class, OrderModel.class, OrderModelSupplier.class, Memories.class);
                 }
             });
 
@@ -65,14 +70,28 @@ public class OutputGuardrailRepromptWithToolCallTest {
     LimitedOrderAssistant limitedAssistant;
 
     @Inject
+    ImmediateOrderAssistant immediateAssistant;
+
+    @Inject
+    ThreeRoundTripsAssistant threeRoundTripsAssistant;
+
+    @Inject
+    FourRoundTripsAssistant fourRoundTripsAssistant;
+
+    @Inject
     OrderTools tools;
+
+    @Inject
+    ImmediateOrderTools immediateTools;
 
     @Inject
     Memories memories;
 
     @BeforeEach
-    void resetTools() {
+    void reset() {
         tools.reset();
+        immediateTools.reset();
+        OrderModel.CALLS.set(0);
     }
 
     @Test
@@ -122,6 +141,82 @@ public class OutputGuardrailRepromptWithToolCallTest {
         assertThat(tools.trackingNumberCalls()).isZero();
     }
 
+    @Test
+    @ActivateRequestContext
+    void resultListsToolExecutionsOfRepromptInOrder() {
+        Result<String> result = assistant.trackOrderWithResult("order-5", "Where is order 42?");
+
+        assertThat(result.content()).isEqualTo("Order 42 has shipped, tracking number TRK-42.");
+        assertThat(toolNames(result.toolExecutions())).containsExactly("orderStatus", "trackingNumber");
+        assertThat(result.intermediateResponses()).hasSize(2);
+        assertThat(result.intermediateResponses().get(1).aiMessage().toolExecutionRequests().get(0).name())
+                .isEqualTo("trackingNumber");
+    }
+
+    @Test
+    @ActivateRequestContext
+    void immediateReturnInRepromptRunsToolOnce() {
+        Result<String> result = immediateAssistant.trackOrder("order-6", "Where is order 42?");
+
+        assertThat(immediateTools.trackingNumberCalls()).isEqualTo(1);
+        assertThat(OrderModel.CALLS.get()).isEqualTo(3);
+        assertThat(result.content()).isNull();
+        assertThat(result.finishReason()).isEqualTo(FinishReason.TOOL_EXECUTION);
+        assertThat(toolNames(result.toolExecutions())).containsExactly("orderStatus", "trackingNumber");
+        assertThat(result.toolExecutions().get(1).result()).isEqualTo("TRK-42");
+    }
+
+    @Test
+    @ActivateRequestContext
+    void immediateReturnInRepromptReturnsToolResult() {
+        assertThat(immediateAssistant.trackingNumberOf("order-7", "Where is order 42?")).isEqualTo("TRK-42");
+        assertThat(immediateTools.trackingNumberCalls()).isEqualTo(1);
+    }
+
+    @Test
+    @ActivateRequestContext
+    void immediateReturnInRepromptReplacesRejectedAnswerInChatMemory() {
+        immediateAssistant.trackOrder("order-8", "Where is order 42?");
+
+        assertThat(describe(memories.get("order-8").messages())).containsExactly(
+                "USER: Where is order 42?",
+                "AI requests: [orderStatus]",
+                "TOOL orderStatus: SHIPPED",
+                "AI requests: [trackingNumber]",
+                "TOOL trackingNumber: TRK-42");
+    }
+
+    @Test
+    @ActivateRequestContext
+    void repromptCountsTowardsToolCallingRoundTripLimit() {
+        Throwable thrown = catchThrowable(new ThrowingCallable() {
+            @Override
+            public void call() {
+                threeRoundTripsAssistant.trackOrder("order-9", "Where is order 42?");
+            }
+        });
+
+        // the first answer took 2 round trips, and the reprompt can only take 1 more
+        assertThat(thrown).hasMessageContaining("exceeded 3 tool calling round trips");
+        assertThat(OrderModel.CALLS.get()).isEqualTo(3);
+    }
+
+    @Test
+    @ActivateRequestContext
+    void repromptWithinToolCallingRoundTripLimit() {
+        assertThat(fourRoundTripsAssistant.trackOrder("order-10", "Where is order 42?"))
+                .isEqualTo("Order 42 has shipped, tracking number TRK-42.");
+        assertThat(OrderModel.CALLS.get()).isEqualTo(4);
+    }
+
+    private static List<String> toolNames(List<ToolExecution> toolExecutions) {
+        List<String> names = new ArrayList<>();
+        for (ToolExecution toolExecution : toolExecutions) {
+            names.add(toolExecution.request().name());
+        }
+        return names;
+    }
+
     private static List<String> describe(List<ChatMessage> messages) {
         List<String> descriptions = new ArrayList<>();
         for (ChatMessage message : messages) {
@@ -150,6 +245,10 @@ public class OutputGuardrailRepromptWithToolCallTest {
         @OutputGuardrails(TrackingNumberRequired.class)
         String trackOrder(@MemoryId String memoryId, @dev.langchain4j.service.UserMessage String message);
 
+        @OutputGuardrails(TrackingNumberRequired.class)
+        Result<String> trackOrderWithResult(@MemoryId String memoryId,
+                @dev.langchain4j.service.UserMessage String message);
+
         @OutputGuardrails(OneWordRequired.class)
         String shortAnswer(@MemoryId String memoryId, @dev.langchain4j.service.UserMessage String message);
     }
@@ -159,6 +258,30 @@ public class OutputGuardrailRepromptWithToolCallTest {
 
         @OutputGuardrails(ParcelTrackingNumbersRequired.class)
         String trackParcels(@MemoryId String memoryId, @dev.langchain4j.service.UserMessage String message);
+    }
+
+    @RegisterAiService(chatLanguageModelSupplier = OrderModelSupplier.class, chatMemoryProviderSupplier = Memories.class, tools = ImmediateOrderTools.class)
+    public interface ImmediateOrderAssistant {
+
+        @OutputGuardrails(TrackingNumberRequired.class)
+        Result<String> trackOrder(@MemoryId String memoryId, @dev.langchain4j.service.UserMessage String message);
+
+        @OutputGuardrails(TrackingNumberRequired.class)
+        String trackingNumberOf(@MemoryId String memoryId, @dev.langchain4j.service.UserMessage String message);
+    }
+
+    @RegisterAiService(chatLanguageModelSupplier = OrderModelSupplier.class, chatMemoryProviderSupplier = Memories.class, tools = OrderTools.class, maxToolCallingRoundTrips = 3)
+    public interface ThreeRoundTripsAssistant {
+
+        @OutputGuardrails(TrackingNumberRequired.class)
+        String trackOrder(@MemoryId String memoryId, @dev.langchain4j.service.UserMessage String message);
+    }
+
+    @RegisterAiService(chatLanguageModelSupplier = OrderModelSupplier.class, chatMemoryProviderSupplier = Memories.class, tools = OrderTools.class, maxToolCallingRoundTrips = 4)
+    public interface FourRoundTripsAssistant {
+
+        @OutputGuardrails(TrackingNumberRequired.class)
+        String trackOrder(@MemoryId String memoryId, @dev.langchain4j.service.UserMessage String message);
     }
 
     @ApplicationScoped
@@ -172,6 +295,34 @@ public class OutputGuardrailRepromptWithToolCallTest {
         }
 
         @Tool("Returns the tracking number of a shipped order")
+        public String trackingNumber(int orderId) {
+            trackingNumberCalls.incrementAndGet();
+            return "TRK-42";
+        }
+
+        int trackingNumberCalls() {
+            return trackingNumberCalls.get();
+        }
+
+        void reset() {
+            trackingNumberCalls.set(0);
+        }
+    }
+
+    /**
+     * Like {@link OrderTools}, but the tracking number is the answer: its tool ends the invocation.
+     */
+    @ApplicationScoped
+    public static class ImmediateOrderTools {
+
+        private final AtomicInteger trackingNumberCalls = new AtomicInteger();
+
+        @Tool("Returns the status of an order")
+        public String orderStatus(int orderId) {
+            return "SHIPPED";
+        }
+
+        @Tool(value = "Returns the tracking number of a shipped order", returnBehavior = ReturnBehavior.IMMEDIATE)
         public String trackingNumber(int orderId) {
             trackingNumberCalls.incrementAndGet();
             return "TRK-42";
@@ -239,8 +390,11 @@ public class OutputGuardrailRepromptWithToolCallTest {
      */
     public static class OrderModel implements ChatModel {
 
+        static final AtomicInteger CALLS = new AtomicInteger();
+
         @Override
         public ChatResponse doChat(ChatRequest request) {
+            CALLS.incrementAndGet();
             ChatMessage last = request.messages().get(request.messages().size() - 1);
             if (last instanceof ToolExecutionResultMessage result) {
                 return answer(result.toolName().equals("orderStatus")

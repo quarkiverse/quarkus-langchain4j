@@ -38,6 +38,13 @@ NOTE: Setting `quarkus.langchain4j.guardrails.max-retries` to 0 disables retries
 Configuration can also be https://docs.langchain4j.dev/tutorials/guardrails#configuration[set in the `@OutputGuardrails` annotation directly], which will override any defaults set
 for a specific operation.
 
+== Reprompts and tools
+
+The model can answer a reprompt with tool calls.
+For a method that does not return `Multi` or `TokenStream`, the tools run as they do for the first answer, and the output guardrails validate the answer that the model gives with their results.
+Those model calls count towards the `maxToolCallingRoundTrips` limit of the chat request, and `Result.toolExecutions()` lists those tools after the others, in the order they ran.
+A tool with `ReturnBehavior.IMMEDIATE` ends the invocation as it does without a reprompt: the method returns the tool result, which the output guardrails do not validate, and the chat memory gets that tool call and its result in place of the rejected answer.
+
 == Output Guardrails for Streamed Responses
 
 Output guardrails can be applied to methods that return `Multi` or `TokenStream`.
