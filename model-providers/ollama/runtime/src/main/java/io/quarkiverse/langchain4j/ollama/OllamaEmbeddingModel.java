@@ -3,12 +3,20 @@ package io.quarkiverse.langchain4j.ollama;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
+
+import jakarta.enterprise.inject.Instance;
+import jakarta.enterprise.inject.spi.CDI;
 
 import dev.langchain4j.data.embedding.Embedding;
 import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.model.embedding.EmbeddingModel;
 import dev.langchain4j.model.output.Response;
 import dev.langchain4j.model.output.TokenUsage;
+import io.quarkiverse.langchain4j.auth.ModelAuthProvider;
+import io.quarkiverse.langchain4j.jaxrsclient.JaxRsHttpClientBuilder;
+import io.quarkus.tls.TlsConfiguration;
+import io.quarkus.tls.TlsConfigurationRegistry;
 
 public class OllamaEmbeddingModel implements EmbeddingModel {
 
@@ -19,18 +27,44 @@ public class OllamaEmbeddingModel implements EmbeddingModel {
      */
     public static final int DEFAULT_MAX_SEGMENTS_PER_BATCH = 100;
 
-    private final OllamaClient client;
-    private final String model;
+    // the LangChain4j model has the same simple name as this class
+    private final dev.langchain4j.model.ollama.OllamaEmbeddingModel delegate;
     private final int maxSegmentsPerBatch;
 
     private OllamaEmbeddingModel(Builder builder) {
-        client = new OllamaClient(builder.baseUrl, builder.timeout, builder.logRequests, builder.logResponses,
-                false, builder.configName, builder.tlsConfigurationName);
-        model = builder.model;
+        JaxRsHttpClientBuilder httpClientBuilder = new JaxRsHttpClientBuilder();
+        configureAuthAndTls(httpClientBuilder, builder.configName, builder.tlsConfigurationName);
+        delegate = dev.langchain4j.model.ollama.OllamaEmbeddingModel.builder()
+                .httpClientBuilder(httpClientBuilder)
+                .baseUrl(builder.baseUrl)
+                .timeout(builder.timeout)
+                .modelName(builder.model)
+                // a request is sent once: the LangChain4j model would retry it twice by default
+                .maxRetries(0)
+                .logRequests(builder.logRequests)
+                .logResponses(builder.logResponses)
+                .build();
         if (builder.maxSegmentsPerBatch < 1) {
             throw new IllegalArgumentException("maxSegmentsPerBatch must be at least 1");
         }
         maxSegmentsPerBatch = builder.maxSegmentsPerBatch;
+    }
+
+    private static void configureAuthAndTls(JaxRsHttpClientBuilder httpClientBuilder, String configName,
+            String tlsConfigurationName) {
+        Optional<ModelAuthProvider> maybeModelAuthProvider = ModelAuthProvider.resolve(configName);
+        if (maybeModelAuthProvider.isPresent()) {
+            httpClientBuilder.addClientProvider(new OllamaModelAuthProviderFilter(maybeModelAuthProvider.get()));
+        }
+
+        Instance<TlsConfigurationRegistry> tlsConfigurationRegistry = CDI.current().select(TlsConfigurationRegistry.class);
+        if (tlsConfigurationRegistry.isResolvable()) {
+            Optional<TlsConfiguration> maybeTlsConfiguration = TlsConfiguration.from(tlsConfigurationRegistry.get(),
+                    Optional.ofNullable(tlsConfigurationName));
+            if (maybeTlsConfiguration.isPresent()) {
+                httpClientBuilder.tlsConfiguration(maybeTlsConfiguration.get());
+            }
+        }
     }
 
     public static Builder builder() {
@@ -39,35 +73,21 @@ public class OllamaEmbeddingModel implements EmbeddingModel {
 
     /**
      * Embeds the segments in batches of at most {@code maxSegmentsPerBatch} per {@code /api/embed} call: the endpoint
-     * accepts an array of inputs and returns one vector per input, in input order, which is also how the upstream
-     * langchain4j Ollama embedding model uses it.
+     * accepts an array of inputs and returns one vector per input, in input order. Each batch is one call to the
+     * LangChain4j Ollama embedding model, which sends all the segments it is given in one request.
      */
     @Override
     public Response<List<Embedding>> embedAll(List<TextSegment> textSegments) {
-        List<String> inputs = new ArrayList<>(textSegments.size());
-        for (TextSegment textSegment : textSegments) {
-            inputs.add(textSegment.text());
-        }
-
-        List<Embedding> embeddings = new ArrayList<>(inputs.size());
+        List<Embedding> embeddings = new ArrayList<>(textSegments.size());
         TokenUsage tokenUsage = null;
-        for (int from = 0; from < inputs.size(); from += maxSegmentsPerBatch) {
-            List<String> batch = inputs.subList(from, Math.min(from + maxSegmentsPerBatch, inputs.size()));
+        for (int from = 0; from < textSegments.size(); from += maxSegmentsPerBatch) {
+            List<TextSegment> batch = textSegments.subList(from, Math.min(from + maxSegmentsPerBatch, textSegments.size()));
 
-            EmbeddingRequest request = EmbeddingRequest.builder()
-                    .model(model)
-                    .input(batch)
-                    .build();
+            Response<List<Embedding>> response = delegate.embedAll(batch);
 
-            EmbeddingResponse response = client.embedding(request);
-
-            if (response.getEmbeddings() != null) {
-                for (float[] embedding : response.getEmbeddings()) {
-                    embeddings.add(Embedding.from(embedding));
-                }
-            }
-            if (response.getPromptEvalCount() != null) {
-                tokenUsage = TokenUsage.sum(tokenUsage, new TokenUsage(response.getPromptEvalCount()));
+            embeddings.addAll(response.content());
+            if (response.tokenUsage() != null) {
+                tokenUsage = TokenUsage.sum(tokenUsage, response.tokenUsage());
             }
         }
 
