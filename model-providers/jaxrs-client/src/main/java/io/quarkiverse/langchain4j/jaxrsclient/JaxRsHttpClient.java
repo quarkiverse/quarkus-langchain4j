@@ -391,7 +391,15 @@ public class JaxRsHttpClient implements HttpClient, AutoCloseable {
             MultiEmitter<? super HttpStreamingEvent> emitter) {
         RawBodyResponseFilter.OriginalContentType originalContentType = new RawBodyResponseFilter.OriginalContentType();
         Invocation.Builder invocationBuilder = invocationBuilder(request)
-                .property(RawBodyResponseFilter.PROPERTY, originalContentType);
+                .property(RawBodyResponseFilter.PROPERTY, originalContentType)
+                // WORKAROUND until https://github.com/quarkusio/quarkus/pull/59324 (Quarkus 4.1) is in the Quarkus
+                // version used here; remove this header then.
+                // MultiInvoker closes the connection when the body stream terminates, even when it completes normally,
+                // and by then the connection may already be back in the pool and carry another request, which then
+                // fails with "Connection was closed". Asking for the connection to be closed after the response keeps
+                // it out of the pool. requestSentWhileAStreamCompletesIsNotFailed in JaxRsHttpClientStreamTest covers
+                // the race, with or without this header.
+                .header("Connection", "close");
         String method = request.method().name();
         Entity<?> entity = (request.body() != null) ? Entity.json(request.body()) : null;
 

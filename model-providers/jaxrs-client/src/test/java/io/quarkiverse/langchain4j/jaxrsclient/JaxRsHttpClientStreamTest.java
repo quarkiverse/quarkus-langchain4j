@@ -17,12 +17,17 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.Flow;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.LockSupport;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
@@ -32,6 +37,7 @@ import org.junit.jupiter.api.Test;
 
 import dev.langchain4j.http.client.HttpClient;
 import dev.langchain4j.http.client.HttpRequest;
+import dev.langchain4j.http.client.SuccessfulHttpResponse;
 import dev.langchain4j.http.client.sse.HttpErrorResponseReceived;
 import dev.langchain4j.http.client.sse.HttpResponseReceived;
 import dev.langchain4j.http.client.sse.HttpStreamingEvent;
@@ -293,6 +299,78 @@ class JaxRsHttpClientStreamTest {
         assertTrue(firstEvent.await(5, TimeUnit.SECONDS));
         subscription.get().cancel();
         assertTrue(connectionClosed.await(5, TimeUnit.SECONDS), "cancelling should close the connection");
+    }
+
+    /**
+     * The connection of a completed stream must not be closed under a request that has meanwhile been sent on it, as
+     * when the MCP client lists tools while its {@code subscriptions/listen} stream ends. The race is narrow, so it is
+     * run many times: before the fix about one round in a hundred failed with "Connection was closed".
+     */
+    @Test
+    void requestSentWhileAStreamCompletesIsNotFailed() throws Exception {
+        respondWith("/sse", 200, "text/event-stream", "data: {}\n\n");
+        respondWith("/json", 200, "application/json", "{}");
+
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            for (int i = 0; i < 1000; i++) {
+                CountDownLatch start = new CountDownLatch(1);
+                Recorder recorder = new Recorder();
+                CompletableFuture<SuccessfulHttpResponse> response = new CompletableFuture<>();
+                executor.execute(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (!awaitStart(start)) {
+                            recorder.onError(new IllegalStateException("the round did not start"));
+                            return;
+                        }
+                        client.stream(request(POST, "/sse", "{}"), new ChunkParser()).subscribe(recorder);
+                    }
+                });
+                executor.execute(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (!awaitStart(start)) {
+                            response.completeExceptionally(new IllegalStateException("the round did not start"));
+                            return;
+                        }
+                        // sent while the response to the stream is arriving
+                        LockSupport.parkNanos(200_000);
+                        client.executeAsync(request(POST, "/json", "{}"))
+                                .whenComplete(new BiConsumer<SuccessfulHttpResponse, Throwable>() {
+                                    @Override
+                                    public void accept(SuccessfulHttpResponse result, Throwable failure) {
+                                        if (failure != null) {
+                                            response.completeExceptionally(failure);
+                                        } else {
+                                            response.complete(result);
+                                        }
+                                    }
+                                });
+                    }
+                });
+                start.countDown();
+
+                assertTrue(recorder.done.await(5, TimeUnit.SECONDS), "the stream should terminate");
+                assertEquals(null, recorder.error.get(), "round " + i);
+                assertEquals(200, response.get(5, TimeUnit.SECONDS).statusCode(), "round " + i);
+            }
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    /**
+     * Waits for the start of a round, which the test thread gives at once. A round that does not start fails instead of
+     * leaving a thread of the executor waiting.
+     */
+    private static boolean awaitStart(CountDownLatch start) {
+        try {
+            return start.await(5, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
     }
 
     private void respondWith(String path, int status, String contentType, String body) {
