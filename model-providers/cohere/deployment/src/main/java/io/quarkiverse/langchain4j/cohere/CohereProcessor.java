@@ -24,6 +24,8 @@ import io.quarkus.deployment.annotations.BuildStep;
 import io.quarkus.deployment.annotations.ExecutionTime;
 import io.quarkus.deployment.annotations.Record;
 import io.quarkus.deployment.builditem.FeatureBuildItem;
+import io.quarkus.deployment.builditem.IndexDependencyBuildItem;
+import io.quarkus.deployment.builditem.nativeimage.ReflectiveHierarchyBuildItem;
 import io.quarkus.resteasy.reactive.spi.MessageBodyReaderOverrideBuildItem;
 import io.quarkus.resteasy.reactive.spi.MessageBodyWriterOverrideBuildItem;
 import io.smallrye.config.Priorities;
@@ -70,6 +72,21 @@ public class CohereProcessor {
                 beanProducer.produce(builder.done());
             }
         }
+    }
+
+    @BuildStep
+    IndexDependencyBuildItem indexUpstreamCohereModule() {
+        return new IndexDependencyBuildItem("dev.langchain4j", "langchain4j-cohere");
+    }
+
+    @BuildStep
+    void nativeSupport(BuildProducer<ReflectiveHierarchyBuildItem> reflectiveHierarchyProducer) {
+        reflectiveHierarchyProducer.produce(
+                ReflectiveHierarchyBuildItem.builder("dev.langchain4j.model.cohere.RerankRequest")
+                        .source(getClass().getSimpleName()).build());
+        reflectiveHierarchyProducer.produce(
+                ReflectiveHierarchyBuildItem.builder("dev.langchain4j.model.cohere.RerankResponse")
+                        .source(getClass().getSimpleName()).build());
     }
 
     private void addQualifierIfNecessary(SyntheticBeanBuildItem.ExtendedBeanConfigurator builder, String configName) {
