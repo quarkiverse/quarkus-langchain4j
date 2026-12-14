@@ -41,7 +41,8 @@ class DefaultCommittableChatMemory implements CommittableChatMemory {
     public void add(ChatMessage message) {
         cachedView = null;
         if (message instanceof SystemMessage) {
-            Optional<SystemMessage> systemMessage = findSystemMessage(newMessages);
+            // the leading system message is the one the AI service owns
+            Optional<SystemMessage> systemMessage = SystemMessage.findFirst(newMessages);
             if (systemMessage.isPresent()) {
                 if (systemMessage.get().equals(message)) {
                     return; // do not add the same system message
@@ -53,13 +54,6 @@ class DefaultCommittableChatMemory implements CommittableChatMemory {
         } else {
             newMessages.add(message);
         }
-    }
-
-    private static Optional<SystemMessage> findSystemMessage(List<ChatMessage> messages) {
-        return messages.stream()
-                .filter(message -> message instanceof SystemMessage)
-                .map(message -> (SystemMessage) message)
-                .findFirst(); // the leading system message is the one the AI service owns
     }
 
     @Override

@@ -38,7 +38,7 @@ class ImmediateFlushChatMemory implements CommittableChatMemory {
     public void add(ChatMessage message) {
         if (message instanceof SystemMessage) {
             List<ChatMessage> messages = history();
-            Optional<SystemMessage> systemMessage = findSystemMessage(messages);
+            Optional<SystemMessage> systemMessage = SystemMessage.findFirst(messages);
             if (systemMessage.isPresent()) {
                 if (systemMessage.get().equals(message)) {
                     return; // do not add the same system message
@@ -51,11 +51,6 @@ class ImmediateFlushChatMemory implements CommittableChatMemory {
         } else {
             delegate.add(message);
         }
-    }
-
-    private static Optional<SystemMessage> findSystemMessage(List<ChatMessage> messages) {
-        return messages.stream().filter(message -> message instanceof SystemMessage).map(message -> (SystemMessage) message)
-                .findAny();
     }
 
     @Override

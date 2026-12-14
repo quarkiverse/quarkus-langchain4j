@@ -55,10 +55,6 @@ public interface OllamaRestApi {
 
     @Path("/api/chat")
     @POST
-    ChatResponse chat(ChatRequest request);
-
-    @Path("/api/chat")
-    @POST
     @RestStreamElementType(MediaType.APPLICATION_JSON)
     Multi<ChatResponse> streamingChat(ChatRequest request);
 

@@ -50,10 +50,6 @@ public class OllamaClient {
         }
     }
 
-    public ChatResponse chat(ChatRequest request) {
-        return restApi.chat(request);
-    }
-
     public Multi<ChatResponse> streamingChat(ChatRequest request) {
         return restApi.streamingChat(request);
     }
