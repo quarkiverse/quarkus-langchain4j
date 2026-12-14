@@ -70,6 +70,7 @@ public class ToolExecutionDispatchingStreamingChatModel implements StreamingChat
     private final QuarkusAiServiceContext context;
     private final AiServiceMethodCreateInfo methodCreateInfo;
     private final Map<String, ToolExecutor> toolExecutors;
+    private final boolean dynamicToolProvider;
     private final Context vertxContext;
     private final boolean callerOnWorkerThread;
     private final AtomicBoolean cancelled;
@@ -77,6 +78,7 @@ public class ToolExecutionDispatchingStreamingChatModel implements StreamingChat
 
     /**
      * @param toolExecutors the executors of the tools of the invocation that are known when it starts
+     * @param dynamicToolProvider whether the invocation has a dynamic tool provider
      * @param vertxContext the context to handle a response on when it has to leave the event loop, or {@code null} to
      *        use a duplicate of the context that delivers the response
      * @param callerOnWorkerThread whether the caller was on a worker thread, so that a response without tool calls
@@ -84,12 +86,13 @@ public class ToolExecutionDispatchingStreamingChatModel implements StreamingChat
      * @param cancelled set when the invocation is cancelled, or {@code null} if it cannot be cancelled
      */
     public ToolExecutionDispatchingStreamingChatModel(StreamingChatModel delegate, QuarkusAiServiceContext context,
-            AiServiceMethodCreateInfo methodCreateInfo, Map<String, ToolExecutor> toolExecutors, Context vertxContext,
-            boolean callerOnWorkerThread, AtomicBoolean cancelled) {
+            AiServiceMethodCreateInfo methodCreateInfo, Map<String, ToolExecutor> toolExecutors, boolean dynamicToolProvider,
+            Context vertxContext, boolean callerOnWorkerThread, AtomicBoolean cancelled) {
         this.delegate = delegate;
         this.context = context;
         this.methodCreateInfo = methodCreateInfo;
         this.toolExecutors = toolExecutors;
+        this.dynamicToolProvider = dynamicToolProvider;
         this.vertxContext = vertxContext;
         this.callerOnWorkerThread = callerOnWorkerThread;
         this.cancelled = cancelled;
@@ -226,7 +229,7 @@ public class ToolExecutionDispatchingStreamingChatModel implements StreamingChat
             toolThread = mostPermissive(toolThread, toolThread(toolExecutionRequest.name()));
         }
         if (toolThread == ToolThread.EVENT_LOOP
-                && (methodCreateInfo.isChatMemoryMayBlock() || context.hasDynamicToolProvider())) {
+                && (methodCreateInfo.isChatMemoryMayBlock() || dynamicToolProvider)) {
             // the chat memory is written and read, and the dynamic tool providers are re-evaluated, on this thread after
             // the tools are executed, and both may block
             return ToolThread.WORKER_THREAD;
