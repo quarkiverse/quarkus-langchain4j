@@ -100,6 +100,7 @@ import dev.langchain4j.service.AiServiceTokenStream;
 import dev.langchain4j.service.AiServiceTokenStreamParameters;
 import dev.langchain4j.service.Result;
 import dev.langchain4j.service.TokenStream;
+import dev.langchain4j.service.V;
 import dev.langchain4j.service.output.ServiceOutputParser;
 import dev.langchain4j.service.tool.ToolExecution;
 import dev.langchain4j.service.tool.ToolExecutor;
@@ -144,6 +145,7 @@ public class AiServiceMethodImplementationSupport {
     private static final Logger log = Logger.getLogger(AiServiceMethodImplementationSupport.class);
     private static final int DEFAULT_MAX_TOOL_CALLS_PER_RESPONSE = 0;
     private static final boolean DEFAULT_EXECUTE_TOOLS_CONCURRENTLY = false;
+    private static final String USER_MESSAGE_ANNOTATION = "dev.langchain4j.service.UserMessage";
     private static final List<DefaultMemoryIdProvider> DEFAULT_MEMORY_ID_PROVIDERS;
 
     private static final ServiceOutputParser SERVICE_OUTPUT_PARSER = new QuarkusServiceOutputParser(); // TODO: this
@@ -261,8 +263,11 @@ public class AiServiceMethodImplementationSupport {
 
         boolean supportsJsonSchema = supportsJsonSchema(context, methodCreateInfo, methodArgs);
 
-        UserMessage userMessage = prepareUserMessage(context, methodCreateInfo, methodArgs, supportsJsonSchema);
-        Map<String, Object> templateVariables = getTemplateVariables(methodArgs, methodCreateInfo.getUserMessageInfo());
+        PreparedUserMessage preparedUserMessage = prepareUserMessage(context, methodCreateInfo, methodArgs, memoryId,
+                supportsJsonSchema);
+        UserMessage userMessage = preparedUserMessage.userMessage();
+        String userMessageTemplate = preparedUserMessage.template();
+        Map<String, Object> templateVariables = preparedUserMessage.variables();
 
         Type returnType = methodCreateInfo.getReturnType();
         boolean isMulti = TypeUtil.isMultiOrFlowPublisher(returnType);
@@ -272,7 +277,7 @@ public class AiServiceMethodImplementationSupport {
         if (TypeUtil.isImage(returnType) || TypeUtil.isResultImage(returnType)) {
             return doImplementGenerateImage(methodCreateInfo, context, invocationContext, systemMessage, userMessage, memoryId,
                     returnType,
-                    templateVariables);
+                    userMessageTemplate, templateVariables);
         }
 
         // New firing
@@ -362,7 +367,7 @@ public class AiServiceMethodImplementationSupport {
         var guardrailParams = GuardrailRequestParams.builder()
                 .chatMemory(chatMemory)
                 .augmentationResult(augmentationResult)
-                .userMessageTemplate(methodCreateInfo.getUserMessageTemplate())
+                .userMessageTemplate(userMessageTemplate)
                 .variables(templateVariables)
                 .invocationContext(invocationContext)
                 .aiServiceListenerRegistrar(context.eventListenerRegistrar)
@@ -422,7 +427,7 @@ public class AiServiceMethodImplementationSupport {
                             GuardrailRequestParams.builder()
                                     .chatMemory(committableChatMemory)
                                     .augmentationResult(augmentationResult)
-                                    .userMessageTemplate(methodCreateInfo.getUserMessageTemplate())
+                                    .userMessageTemplate(userMessageTemplate)
                                     .variables(templateVariables)
                                     .invocationContext(invocationContext)
                                     .aiServiceListenerRegistrar(context.eventListenerRegistrar)
@@ -470,7 +475,7 @@ public class AiServiceMethodImplementationSupport {
                                         GuardrailRequestParams.builder()
                                                 .chatMemory(committableChatMemory)
                                                 .augmentationResult(augmentationResult)
-                                                .userMessageTemplate(methodCreateInfo.getUserMessageTemplate())
+                                                .userMessageTemplate(userMessageTemplate)
                                                 .variables(templateVariables)
                                                 .invocationContext(invocationContext)
                                                 .aiServiceListenerRegistrar(context.eventListenerRegistrar)
@@ -492,7 +497,7 @@ public class AiServiceMethodImplementationSupport {
 
             return stream.plug(m -> ResponseAugmenterSupport.apply(m, methodCreateInfo,
                     new ResponseAugmenterParams(actualUserMessage, chatMemory, actualAugmentationResult,
-                            methodCreateInfo.getUserMessageTemplate(), templateVariables)));
+                            userMessageTemplate, templateVariables)));
         }
 
         Future<Moderation> moderationFuture = triggerModerationIfNeeded(context, methodCreateInfo, messagesToSend);
@@ -603,13 +608,12 @@ public class AiServiceMethodImplementationSupport {
         // holds as well.
         ChatResponse finalModelResponse = response;
 
-        String userMessageTemplate = methodCreateInfo.getUserMessageTemplate();
         var guardrailResult = GuardrailsSupport.executeOutputGuardrails(guardrailService, methodCreateInfo, response,
                 chatExecutor,
                 GuardrailRequestParams.builder()
                         .chatMemory(committableChatMemory)
                         .augmentationResult(augmentationResult)
-                        .userMessageTemplate(methodCreateInfo.getUserMessageTemplate())
+                        .userMessageTemplate(userMessageTemplate)
                         .variables(templateVariables)
                         .invocationContext(invocationContext)
                         .aiServiceListenerRegistrar(context.eventListenerRegistrar)
@@ -922,7 +926,7 @@ public class AiServiceMethodImplementationSupport {
     private static Object doImplementGenerateImage(AiServiceMethodCreateInfo methodCreateInfo,
             QuarkusAiServiceContext context, InvocationContext invocationContext,
             Optional<SystemMessage> systemMessage, UserMessage userMessage,
-            Object memoryId, Type returnType, Map<String, Object> templateVariables) {
+            Object memoryId, Type returnType, String userMessageTemplate, Map<String, Object> templateVariables) {
 
         // New firing
         context.eventListenerRegistrar.fireEvent(
@@ -942,7 +946,7 @@ public class AiServiceMethodImplementationSupport {
         var guardrailParams = GuardrailRequestParams.builder()
                 .chatMemory(chatMemory)
                 .augmentationResult(augmentationResult)
-                .userMessageTemplate(methodCreateInfo.getUserMessageTemplate())
+                .userMessageTemplate(userMessageTemplate)
                 .variables(templateVariables)
                 .invocationContext(invocationContext)
                 .aiServiceListenerRegistrar(context.eventListenerRegistrar)
@@ -1132,8 +1136,8 @@ public class AiServiceMethodImplementationSupport {
         }
     }
 
-    private static UserMessage prepareUserMessage(AiServiceContext context, AiServiceMethodCreateInfo createInfo,
-            Object[] methodArgs, boolean supportsJsonSchema) {
+    private static PreparedUserMessage prepareUserMessage(AiServiceContext context, AiServiceMethodCreateInfo createInfo,
+            Object[] methodArgs, Object memoryId, boolean supportsJsonSchema) {
         AiServiceMethodCreateInfo.UserMessageInfo userMessageInfo = createInfo.getUserMessageInfo();
 
         String userName = null;
@@ -1146,6 +1150,8 @@ public class AiServiceMethodImplementationSupport {
         if (userMessageInfo.template().isPresent()) {
             AiServiceMethodCreateInfo.TemplateInfo templateInfo = userMessageInfo.template().get();
             Map<String, Object> templateVariables = getTemplateVariables(methodArgs, userMessageInfo);
+            // the guardrails get the variables without the response schema, which is only added for the model
+            Map<String, Object> guardrailVariables = new HashMap<>(templateVariables);
             String templateText;
             if (templateInfo.text().isPresent()) {
                 templateText = templateInfo.text().get();
@@ -1178,10 +1184,22 @@ public class AiServiceMethodImplementationSupport {
             List<Content> finalContents = new ArrayList<>();
             finalContents.add(TextContent.from(prompt.text()));
             handleSpecialContentTypes(createInfo, methodArgs, finalContents);
-            return toUserMessage(userName, finalContents);
+            return new PreparedUserMessage(toUserMessage(userName, finalContents), createInfo.getUserMessageTemplate(),
+                    guardrailVariables);
 
         } else if (userMessageInfo.paramPosition().isPresent()) {
             Integer paramIndex = userMessageInfo.paramPosition().get();
+            // like in LangChain4j, the argument is the user message only when it is annotated with @UserMessage or is the
+            // only argument of the method, without @V; otherwise a configured user message is used, if there is one
+            Set<String> annotationTypes = createInfo.getParameterInfo().get(paramIndex).annotationTypes();
+            if (!annotationTypes.contains(USER_MESSAGE_ANNOTATION)
+                    && (annotationTypes.contains(V.class.getName()) || createInfo.getParameterInfo().size() > 1)) {
+                Optional<String> providedUserMessage = context.userMessageProvider.apply(memoryId);
+                if (providedUserMessage.isPresent()) {
+                    return toProvidedUserMessage(providedUserMessage.get(), createInfo, methodArgs, userName,
+                            supportsJsonSchema);
+                }
+            }
             Object argValue = methodArgs[paramIndex];
             if (argValue == null) {
                 throw new IllegalArgumentException(
@@ -1197,19 +1215,46 @@ public class AiServiceMethodImplementationSupport {
                     .add(TextContent.from(text.concat(supportsJsonSchema || !createInfo.getResponseSchemaInfo().enabled() ? ""
                             : createInfo.getResponseSchemaInfo().outputFormatInstructions())));
             handleSpecialContentTypes(createInfo, methodArgs, finalContents);
-            return toUserMessage(userName, finalContents);
+            return new PreparedUserMessage(toUserMessage(userName, finalContents), "", new HashMap<>());
         } else {
             // There is no user message text, but there may still be multimodal arguments
             // (Content, Image, Audio, Video, PdfFile, ...) that have to reach the model.
             List<Content> finalContents = new ArrayList<>();
             handleSpecialContentTypes(createInfo, methodArgs, finalContents);
             if (!finalContents.isEmpty()) {
-                return toUserMessage(userName, finalContents);
+                return new PreparedUserMessage(toUserMessage(userName, finalContents), "", new HashMap<>());
+            }
+
+            // the user message configured with AiServices.userMessage(...) or userMessageProvider(...),
+            // this mirrors the fallback of LangChain4j's getUserMessageTemplate
+            Optional<String> providedUserMessage = context.userMessageProvider.apply(memoryId);
+            if (providedUserMessage.isPresent()) {
+                return toProvidedUserMessage(providedUserMessage.get(), createInfo, methodArgs, userName,
+                        supportsJsonSchema);
             }
 
             // create a user message that instructs the model to ignore it's content
-            return EmptyUserMessage.INSTANCE;
+            return new PreparedUserMessage(EmptyUserMessage.INSTANCE, "", new HashMap<>());
         }
+    }
+
+    private static PreparedUserMessage toProvidedUserMessage(String template, AiServiceMethodCreateInfo createInfo,
+            Object[] methodArgs, String userName, boolean supportsJsonSchema) {
+        Map<String, Object> templateVariables = new HashMap<>();
+        for (var entry : createInfo.getUserMessageInfo().nameToParamPosition().entrySet()) {
+            if (entry.getKey() != null) {
+                templateVariables.put(entry.getKey(), transformTemplateParamValue(methodArgs[entry.getValue()]));
+            }
+        }
+        String text = PromptTemplate.from(template).apply(templateVariables).text();
+        if (createInfo.getResponseSchemaInfo().enabled() && !createInfo.getResponseSchemaInfo().isInSystemMessage()
+                && !supportsJsonSchema) {
+            text = text.concat(createInfo.getResponseSchemaInfo().outputFormatInstructions());
+        }
+        List<Content> finalContents = new ArrayList<>();
+        finalContents.add(TextContent.from(text));
+        handleSpecialContentTypes(createInfo, methodArgs, finalContents);
+        return new PreparedUserMessage(toUserMessage(userName, finalContents), template, templateVariables);
     }
 
     private static UserMessage toUserMessage(String userName, List<Content> finalContents) {
@@ -1591,5 +1636,12 @@ public class AiServiceMethodImplementationSupport {
     public interface Wrapper {
 
         Object wrap(Input input, Function<Input, Object> fun);
+    }
+
+    /**
+     * The user message sent to the model, with the template it was rendered from and the variables of that template,
+     * which the guardrails and response augmenters receive.
+     */
+    private record PreparedUserMessage(UserMessage userMessage, String template, Map<String, Object> variables) {
     }
 }

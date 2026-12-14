@@ -2867,7 +2867,7 @@ public class AiServicesProcessor {
                 } else {
                     return AiServiceMethodCreateInfo.UserMessageInfo.fromMethodParam(
                             userMessageOnMethodParam.get().target().asMethodParameter().position(),
-                            userNameParamPosition);
+                            userNameParamPosition, TemplateParameterInfo.toNameToArgsPositionMap(templateParams));
                 }
             } else {
                 Set<String> templateParamNames = Collections.EMPTY_SET;
@@ -2921,10 +2921,11 @@ public class AiServicesProcessor {
                 }
                 if (userMessageParamPosition == -1) {
                     // There is no user message
-                    return new AiServiceMethodCreateInfo.UserMessageInfo(Optional.empty(), Optional.empty(), Optional.empty());
+                    return new AiServiceMethodCreateInfo.UserMessageInfo(Optional.empty(), Optional.empty(),
+                            userNameParamPosition, TemplateParameterInfo.toNameToArgsPositionMap(templateParams));
                 } else {
                     return AiServiceMethodCreateInfo.UserMessageInfo.fromMethodParam(userMessageParamPosition,
-                            userNameParamPosition);
+                            userNameParamPosition, TemplateParameterInfo.toNameToArgsPositionMap(templateParams));
 
                 }
             }
@@ -3554,7 +3555,8 @@ public class AiServicesProcessor {
 
         static Map<String, Integer> toNameToArgsPositionMap(List<TemplateParameterInfo> list) {
             return list.stream()
-                    .collect(Collectors.toMap(TemplateParameterInfo::name, TemplateParameterInfo::position));
+                    .collect(Collectors.toMap(TemplateParameterInfo::name, TemplateParameterInfo::position,
+                            (first, second) -> first));
         }
     }
 

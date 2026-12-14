@@ -292,17 +292,24 @@ public final class AiServiceMethodCreateInfo {
         this.augmenter = augmenter;
     }
 
+    /**
+     * @param nameToParamPosition the template variables of the method, used for a user message configured with
+     *        {@code AiServices.userMessage(...)} or {@code userMessageProvider(...)}
+     */
     public record UserMessageInfo(Optional<TemplateInfo> template,
             Optional<Integer> paramPosition,
-            Optional<Integer> userNameParamPosition) {
+            Optional<Integer> userNameParamPosition,
+            Map<String, Integer> nameToParamPosition) {
 
-        public static UserMessageInfo fromMethodParam(int paramPosition, Optional<Integer> userNameParamPosition) {
+        public static UserMessageInfo fromMethodParam(int paramPosition, Optional<Integer> userNameParamPosition,
+                Map<String, Integer> nameToParamPosition) {
             return new UserMessageInfo(Optional.empty(), Optional.of(paramPosition),
-                    userNameParamPosition);
+                    userNameParamPosition, nameToParamPosition);
         }
 
         public static UserMessageInfo fromTemplate(TemplateInfo templateInfo, Optional<Integer> userNameParamPosition) {
-            return new UserMessageInfo(Optional.of(templateInfo), Optional.empty(), userNameParamPosition);
+            return new UserMessageInfo(Optional.of(templateInfo), Optional.empty(), userNameParamPosition,
+                    templateInfo.nameToParamPosition());
         }
     }
 
