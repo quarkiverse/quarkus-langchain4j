@@ -32,11 +32,13 @@ import io.quarkiverse.langchain4j.chatscopes.ChatRouteContext;
 import io.quarkiverse.langchain4j.chatscopes.ChatScope;
 import io.quarkiverse.langchain4j.chatscopes.ChatScoped;
 import io.quarkiverse.langchain4j.chatscopes.DefaultChatRoute;
+import io.quarkiverse.langchain4j.chatscopes.ErrorEvent;
 import io.quarkiverse.langchain4j.chatscopes.EventType;
 import io.quarkiverse.langchain4j.chatscopes.HandledApplicationException;
 import io.quarkiverse.langchain4j.chatscopes.LocalChatRoutes;
 import io.quarkiverse.langchain4j.chatscopes.RouteNotFound;
 import io.quarkiverse.langchain4j.chatscopes.SystemFailure;
+import io.quarkiverse.langchain4j.chatscopes.ThinkingEvent;
 import io.quarkiverse.langchain4j.chatscopes.testutil.MockResult;
 import io.quarkus.test.QuarkusExtensionTest;
 import io.smallrye.mutiny.Multi;
@@ -50,7 +52,8 @@ public class RouteTest {
             .setArchiveProducer(
                     () -> ShrinkWrap.create(JavaArchive.class).addClasses(
                             SimpleRoute.class,
-                            MyChatService.class, Customer.class, CrashEvent.class, CrashFailure.class, MockResult.class,
+                            MyChatService.class, Customer.class, CrashEvent.class, CrashFailure.class, Thought.class,
+                            MockResult.class,
                             ScopedCounterBean.class,
                             SessionCounterBean.class));
 
@@ -131,7 +134,7 @@ public class RouteTest {
 
     }
 
-    @EventType("error")
+    @EventType("alert")
     @Retention(RetentionPolicy.RUNTIME)
     @Target({ ElementType.METHOD, ElementType.TYPE })
     public @interface CrashEvent {
@@ -139,6 +142,11 @@ public class RouteTest {
 
     @CrashEvent
     public record CrashFailure(String reason) {
+
+    }
+
+    @ThinkingEvent
+    public record Thought(String text) {
 
     }
 
@@ -231,6 +239,17 @@ public class RouteTest {
         @ChatRoute("meta-event-type-response")
         public void metaEventTypeResponse() {
             context.response().event(new CrashFailure("bang"));
+        }
+
+        @ChatRoute("builtin-error")
+        @ErrorEvent
+        public String builtinError() {
+            return "builtin-error";
+        }
+
+        @ChatRoute("builtin-thinking-on-class")
+        public Thought builtinThinkingOnClass() {
+            return new Thought("hmm");
         }
 
         @ChatRoute("customer")
@@ -425,15 +444,26 @@ public class RouteTest {
     public void testMetaEventType() {
         Map<String, List<Object>> result = chatOnce("meta-event-type", "Hello, world!");
         Assertions.assertEquals(1, result.size());
-        Assertions.assertEquals(List.of("meta-event-type"), result.get("error"));
+        Assertions.assertEquals(List.of("meta-event-type"), result.get("alert"));
 
         result = chatOnce("meta-event-type-on-class", "Hello, world!");
         Assertions.assertEquals(1, result.size());
-        Assertions.assertEquals(List.of(new CrashFailure("boom")), result.get("error"));
+        Assertions.assertEquals(List.of(new CrashFailure("boom")), result.get("alert"));
 
         result = chatOnce("meta-event-type-response", "Hello, world!");
         Assertions.assertEquals(1, result.size());
-        Assertions.assertEquals(List.of(new CrashFailure("bang")), result.get("error"));
+        Assertions.assertEquals(List.of(new CrashFailure("bang")), result.get("alert"));
+    }
+
+    @Test
+    public void testBuiltinEventTypeAnnotations() {
+        Map<String, List<Object>> result = chatOnce("builtin-error", "Hello, world!");
+        Assertions.assertEquals(1, result.size());
+        Assertions.assertEquals(List.of("builtin-error"), result.get(ChatRouteConstants.ERROR));
+
+        result = chatOnce("builtin-thinking-on-class", "Hello, world!");
+        Assertions.assertEquals(1, result.size());
+        Assertions.assertEquals(List.of(new Thought("hmm")), result.get(ChatRouteConstants.THINKING));
     }
 
     // @Test
