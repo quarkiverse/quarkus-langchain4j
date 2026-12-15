@@ -1,5 +1,9 @@
 package io.quarkiverse.langchain4j.tests.routes;
 
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.annotation.Target;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -46,7 +50,8 @@ public class RouteTest {
             .setArchiveProducer(
                     () -> ShrinkWrap.create(JavaArchive.class).addClasses(
                             SimpleRoute.class,
-                            MyChatService.class, Customer.class, MockResult.class, ScopedCounterBean.class,
+                            MyChatService.class, Customer.class, CrashEvent.class, CrashFailure.class, MockResult.class,
+                            ScopedCounterBean.class,
                             SessionCounterBean.class));
 
     @ApplicationScoped
@@ -126,6 +131,17 @@ public class RouteTest {
 
     }
 
+    @EventType("error")
+    @Retention(RetentionPolicy.RUNTIME)
+    @Target({ ElementType.METHOD, ElementType.TYPE })
+    public @interface CrashEvent {
+    }
+
+    @CrashEvent
+    public record CrashFailure(String reason) {
+
+    }
+
     @ApplicationScoped
     public static class MyChatService {
         @Inject
@@ -199,6 +215,22 @@ public class RouteTest {
         @EventType("my-event-type")
         public String eventType() {
             return "event-type";
+        }
+
+        @ChatRoute("meta-event-type")
+        @CrashEvent
+        public String metaEventType() {
+            return "meta-event-type";
+        }
+
+        @ChatRoute("meta-event-type-on-class")
+        public CrashFailure metaEventTypeOnClass() {
+            return new CrashFailure("boom");
+        }
+
+        @ChatRoute("meta-event-type-response")
+        public void metaEventTypeResponse() {
+            context.response().event(new CrashFailure("bang"));
         }
 
         @ChatRoute("customer")
@@ -387,6 +419,21 @@ public class RouteTest {
         Customer customer = (Customer) messages.get(0);
         Assertions.assertEquals("John Doe", customer.name());
         Assertions.assertEquals("john.doe@example.com", customer.email());
+    }
+
+    @Test
+    public void testMetaEventType() {
+        Map<String, List<Object>> result = chatOnce("meta-event-type", "Hello, world!");
+        Assertions.assertEquals(1, result.size());
+        Assertions.assertEquals(List.of("meta-event-type"), result.get("error"));
+
+        result = chatOnce("meta-event-type-on-class", "Hello, world!");
+        Assertions.assertEquals(1, result.size());
+        Assertions.assertEquals(List.of(new CrashFailure("boom")), result.get("error"));
+
+        result = chatOnce("meta-event-type-response", "Hello, world!");
+        Assertions.assertEquals(1, result.size());
+        Assertions.assertEquals(List.of(new CrashFailure("bang")), result.get("error"));
     }
 
     // @Test
