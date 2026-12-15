@@ -1,12 +1,12 @@
 package io.quarkiverse.langchain4j.chatscopes.websocket.internal;
 
-import io.quarkiverse.langchain4j.chatscopes.internal.transformers.MarkdownToHtmlTransformer;
 import jakarta.interceptor.AroundInvoke;
 import jakarta.interceptor.Interceptor;
 import jakarta.interceptor.InvocationContext;
 
 import dev.langchain4j.service.Result;
 import io.quarkiverse.langchain4j.chatscopes.MarkdownToHtml;
+import io.quarkiverse.langchain4j.chatscopes.internal.transformers.MarkdownToHtmlTransformer;
 
 @Interceptor
 @MarkdownToHtml
