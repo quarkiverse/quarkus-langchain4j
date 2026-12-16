@@ -273,7 +273,7 @@ public class ChatScopeProcessor {
         for (AnnotationInstance instance : index.getAnnotations(EVENT_TRANSFORMER)) {
             if (instance.target().kind() == AnnotationTarget.Kind.CLASS
                     && instance.target().asClass().isAnnotation()) {
-                metaAnnotations.put(instance.target().asClass().name(), instance.value().asString());
+                metaAnnotations.put(instance.target().asClass().name(), eventTransformerGroup(instance));
             }
         }
         Set<DotName> annotations = new LinkedHashSet<>();
@@ -338,6 +338,10 @@ public class ChatScopeProcessor {
         }
     }
 
+    private static String eventTransformerGroup(AnnotationInstance eventTransformer) {
+        return eventTransformer.value() == null ? EventTransformer.GLOBAL : eventTransformer.value().asString();
+    }
+
     /**
      * @return the event transformer group declared on a class or a method, or {@code null} if there is none
      */
@@ -347,7 +351,7 @@ public class ChatScopeProcessor {
         for (AnnotationInstance annotation : declared) {
             if (annotation.name().equals(EVENT_TRANSFORMER)) {
                 // a direct @EventTransformer wins over meta-annotations
-                return annotation.value().asString();
+                return eventTransformerGroup(annotation);
             }
             String group = metaAnnotations.get(annotation.name());
             if (group == null) {
@@ -365,7 +369,7 @@ public class ChatScopeProcessor {
     @BuildStep
     @Record(STATIC_INIT)
     public void registerEventTransformers(EventTransformerRecorder recorder, RecorderContext context,
-            List<EventTransformerBuildItem> transformers) {
+            List<EventTransformerBuildItem> transformers, ChatRoutesConfig config) {
         if (transformers.isEmpty()) {
             return;
         }
@@ -373,7 +377,7 @@ public class ChatScopeProcessor {
         for (EventTransformerBuildItem transformer : transformers) {
             classes.add(context.classProxy(transformer.getClassName()));
         }
-        recorder.register(classes);
+        recorder.register(classes, new ArrayList<>(config.eventTransformerGroups()));
     }
 
     @BuildStep

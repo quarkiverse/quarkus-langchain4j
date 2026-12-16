@@ -4,7 +4,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 
-public class EventTransfomerRepository {
+public class EventTransformerRepository {
     Map<String, Map<Class<?>, Function<Object, ChatRouteEvent>>> eventTransformers = new ConcurrentHashMap<>();
 
     /**

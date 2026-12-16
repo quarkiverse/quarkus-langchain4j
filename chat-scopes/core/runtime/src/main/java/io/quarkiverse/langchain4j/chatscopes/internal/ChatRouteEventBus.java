@@ -74,6 +74,11 @@ public class ChatRouteEventBus implements LocalChatRoutes {
         }
 
         @Override
+        public String name() {
+            return "local";
+        }
+
+        @Override
         public ChatRouteContext.Request request() {
             return request;
         }

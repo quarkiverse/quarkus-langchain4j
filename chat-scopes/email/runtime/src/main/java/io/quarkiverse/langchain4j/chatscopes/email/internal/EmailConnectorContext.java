@@ -33,6 +33,11 @@ class EmailConnectorContext implements ConnectorContext {
     }
 
     @Override
+    public String name() {
+        return "email";
+    }
+
+    @Override
     public ChatRouteContext.Request request() {
         return request;
     }

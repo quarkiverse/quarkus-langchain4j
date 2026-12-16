@@ -31,6 +31,11 @@ class SshConnectorContext implements ConnectorContext {
     }
 
     @Override
+    public String name() {
+        return "ssh";
+    }
+
+    @Override
     public ChatRouteContext.Request request() {
         return request;
     }

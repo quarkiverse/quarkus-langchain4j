@@ -54,6 +54,9 @@ public class ChatRouter {
 
     public void execute(String scopeId, ConnectorContext ctx) {
         ServerChatRouteContext wrapper = new ServerChatRouteContext(ctx);
+        for (EventTransformerRepository repository : EventTransformerRecorder.activeRepositories) {
+            wrapper.addTransformers(repository);
+        }
         try {
             log.debugf("Attaching to chat scope: %s", scopeId);
             ChatScopeImpl scope = ChatScopeManagedContext.INSTANCE.activate(scopeId);

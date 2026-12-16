@@ -37,5 +37,11 @@ import java.lang.annotation.Target;
 @Retention(RetentionPolicy.RUNTIME)
 @Documented
 public @interface EventTransformer {
-    String value();
+    /**
+     * The default group, applied by default, see the {@code quarkus.chatroutes.event-transformer-groups} configuration
+     * property.
+     */
+    String GLOBAL = "_global";
+
+    String value() default GLOBAL;
 }
