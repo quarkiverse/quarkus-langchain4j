@@ -1122,13 +1122,16 @@ public class AgenticProcessor {
 
     /**
      * Fails the build when the application declares more than one {@link AgenticScopeStore} bean, unless one is
-     * selected with {@code @Alternative} and {@code @Priority}, instead of leaving the agents without a store.
+     * selected with {@code @Alternative} and {@code @Priority}, instead of leaving the agents without a store. A bean
+     * with a qualifier does not count: the agents are only given the one without, see the injection point of the store.
      */
     @BuildStep
     void validateAgenticScopeStore(ValidationPhaseBuildItem validationPhase,
             BuildProducer<ValidationErrorBuildItem> validationErrors) {
         BeanResolver beanResolver = validationPhase.getBeanResolver();
-        Set<BeanInfo> stores = beanResolver.resolveBeans(ClassType.create(DotName.createSimple(AgenticScopeStore.class)));
+        // without a qualifier the resolver returns the beans with any of them, unlike an injection point
+        Set<BeanInfo> stores = beanResolver.resolveBeans(ClassType.create(DotName.createSimple(AgenticScopeStore.class)),
+                AnnotationInstance.builder(Default.class).build());
         if (stores.size() < 2) {
             return;
         }
