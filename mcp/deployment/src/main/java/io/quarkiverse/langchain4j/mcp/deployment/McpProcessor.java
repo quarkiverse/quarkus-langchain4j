@@ -52,7 +52,6 @@ import io.quarkiverse.langchain4j.mcp.runtime.config.McpBuildTimeConfiguration;
 import io.quarkiverse.langchain4j.mcp.runtime.config.McpClientBuildTimeConfig;
 import io.quarkiverse.langchain4j.mcp.runtime.config.McpToolApproval;
 import io.quarkiverse.langchain4j.mcp.runtime.config.McpTransportType;
-import io.quarkus.arc.deployment.OpenTelemetrySdkBuildItem;
 import io.quarkus.arc.deployment.SyntheticBeanBuildItem;
 import io.quarkus.arc.deployment.UnremovableBeanBuildItem;
 import io.quarkus.arc.deployment.ValidationPhaseBuildItem.ValidationErrorBuildItem;
@@ -64,6 +63,7 @@ import io.quarkus.deployment.annotations.ExecutionTime;
 import io.quarkus.deployment.annotations.Record;
 import io.quarkus.deployment.builditem.CombinedIndexBuildItem;
 import io.quarkus.deployment.builditem.IndexDependencyBuildItem;
+import io.quarkus.deployment.builditem.OpenTelemetrySdkBuildItem;
 import io.quarkus.deployment.builditem.ShutdownContextBuildItem;
 import io.quarkus.deployment.builditem.nativeimage.ReflectiveClassBuildItem;
 import io.quarkus.deployment.builditem.nativeimage.RuntimeInitializedClassBuildItem;
@@ -225,9 +225,7 @@ public class McpProcessor {
                                         micrometerPresent && configuredClients.containsKey(client)
                                                 && configuredClients.get(client).metricsEnabled(),
                                         hasResourceUpdatedObserver,
-                                        openTelemetrySdkBuildItem.isPresent()
-                                                ? openTelemetrySdkBuildItem.get().isRuntimeEnabled()
-                                                : null))
+                                        openTelemetryPresent))
                         .done());
             });
             // generate a tool provider if configured to do so
