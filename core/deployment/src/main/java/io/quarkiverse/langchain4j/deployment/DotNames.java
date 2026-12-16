@@ -10,6 +10,7 @@ import java.time.OffsetDateTime;
 import java.time.OffsetTime;
 import java.time.Year;
 import java.time.YearMonth;
+import java.util.Collection;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CompletionStage;
@@ -59,6 +60,7 @@ public class DotNames {
     public static final DotName STRING = DotName.createSimple(String.class);
     public static final DotName URI = DotName.createSimple(java.net.URI.class);
     public static final DotName URL = DotName.createSimple(java.net.URL.class);
+    public static final DotName COLLECTION = DotName.createSimple(Collection.class);
     public static final DotName LIST = DotName.createSimple(List.class);
     public static final DotName SET = DotName.createSimple(Set.class);
     public static final DotName MULTI = DotName.createSimple(Multi.class);
