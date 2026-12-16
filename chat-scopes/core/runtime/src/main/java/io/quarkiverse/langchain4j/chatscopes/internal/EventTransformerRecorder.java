@@ -5,6 +5,7 @@ import java.lang.reflect.AnnotatedElement;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -22,14 +23,29 @@ public class EventTransformerRecorder {
     public static final Map<String, EventTransformerRepository> repositories = new ConcurrentHashMap<>();
 
     /**
-     * The repositories of the groups applied to every chat route, in order of precedence.
+     * The repositories of the default groups, applied to the chat routes of every connector, in order of precedence.
      */
     public static volatile List<EventTransformerRepository> activeRepositories = List.of();
 
     /**
-     * Activates the event transformer groups, in order of precedence.
+     * The repositories applied to the chat routes of a connector that has groups of its own, by connector name: the
+     * groups of the connector, then the default groups, in order of precedence.
      */
-    private void activateGroups(List<String> groups) {
+    public static volatile Map<String, List<EventTransformerRepository>> connectorRepositories = Map.of();
+
+    /**
+     * @param connector the name of the connector, see {@link io.quarkiverse.langchain4j.chatscopes.spi.ConnectorContext#name()}
+     * @return the repositories applied to the chat routes of the connector, in order of precedence
+     */
+    public static List<EventTransformerRepository> activeTransformers(String connector) {
+        List<EventTransformerRepository> active = connector == null ? null : connectorRepositories.get(connector);
+        return active != null ? active : activeRepositories;
+    }
+
+    /**
+     * @return the repositories of the groups that declare transformers, in order of precedence
+     */
+    private static List<EventTransformerRepository> resolve(List<String> groups) {
         List<EventTransformerRepository> active = new ArrayList<>();
         for (String group : groups) {
             EventTransformerRepository repository = repositories.get(group);
@@ -37,7 +53,26 @@ public class EventTransformerRecorder {
                 active.add(repository);
             }
         }
-        activeRepositories = List.copyOf(active);
+        return List.copyOf(active);
+    }
+
+    /**
+     * Activates the event transformer groups, in order of precedence.
+     */
+    private void activateGroups(List<String> defaultGroups, Map<String, List<String>> connectorGroups) {
+        activeRepositories = resolve(defaultGroups);
+        Map<String, List<EventTransformerRepository>> byConnector = new HashMap<>();
+        for (Map.Entry<String, List<String>> entry : connectorGroups.entrySet()) {
+            // the groups of the connector first, then the default groups the connector does not list
+            List<String> groups = new ArrayList<>(entry.getValue());
+            for (String group : defaultGroups) {
+                if (!groups.contains(group)) {
+                    groups.add(group);
+                }
+            }
+            byConnector.put(entry.getKey(), resolve(groups));
+        }
+        connectorRepositories = Map.copyOf(byConnector);
     }
 
     /**
@@ -55,9 +90,12 @@ public class EventTransformerRecorder {
      * The classes and their methods are validated at build time.
      *
      * @param transformerClasses the classes declaring event transformers
-     * @param activeGroups the groups applied to every chat route, in order of precedence
+     * @param defaultGroups the groups applied to the chat routes of every connector, in order of precedence
+     * @param connectorGroups the groups applied to the chat routes of a connector, by connector name, in order of
+     *        precedence. They are applied in addition to {@code defaultGroups}, and take precedence over them.
      */
-    public void register(List<Class<?>> transformerClasses, List<String> activeGroups) {
+    public void register(List<Class<?>> transformerClasses, List<String> defaultGroups,
+            Map<String, List<String>> connectorGroups) {
         repositories.clear();
         for (Class<?> transformerClass : transformerClasses) {
             String classGroup = group(transformerClass);
@@ -77,7 +115,7 @@ public class EventTransformerRecorder {
                 repository.addEventTransformer(executor.inputEventType(), executor.inputClass(), executor);
             }
         }
-        activateGroups(activeGroups);
+        activateGroups(defaultGroups, connectorGroups);
     }
 
     private static boolean isImplicitTransformer(Method method) {
