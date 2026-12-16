@@ -54,7 +54,7 @@ public class ChatRouter {
 
     public void execute(String scopeId, ConnectorContext ctx) {
         ServerChatRouteContext wrapper = new ServerChatRouteContext(ctx);
-        for (EventTransformerRepository repository : EventTransformerRecorder.activeRepositories) {
+        for (EventTransformerRepository repository : EventTransformerRecorder.activeTransformers(ctx.name())) {
             wrapper.addTransformers(repository);
         }
         try {

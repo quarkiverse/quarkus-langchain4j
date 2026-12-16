@@ -26,7 +26,7 @@ public class EventTransformerGroupsConfigTest {
     static final QuarkusExtensionTest unitTest = new QuarkusExtensionTest()
             .setArchiveProducer(() -> ShrinkWrap.create(JavaArchive.class).addClasses(Route.class,
                     GlobalTransformers.class, HtmlTransformers.class, AnsiTransformers.class))
-            .overrideConfigKey("quarkus.chatroutes.event-transformer-groups", "ansi,html");
+            .overrideConfigKey("quarkus.chatroutes.transformers", "ansi,html");
 
     public static class Route {
         @ChatRoute("hello")

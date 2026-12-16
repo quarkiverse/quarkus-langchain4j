@@ -369,7 +369,7 @@ public class ChatScopeProcessor {
     @BuildStep
     @Record(STATIC_INIT)
     public void registerEventTransformers(EventTransformerRecorder recorder, RecorderContext context,
-            List<EventTransformerBuildItem> transformers, ChatRoutesConfig config) {
+            List<EventTransformerBuildItem> transformers, ChatRoutesTransformerConfig config) {
         if (transformers.isEmpty()) {
             return;
         }
@@ -377,7 +377,11 @@ public class ChatScopeProcessor {
         for (EventTransformerBuildItem transformer : transformers) {
             classes.add(context.classProxy(transformer.getClassName()));
         }
-        recorder.register(classes, new ArrayList<>(config.eventTransformerGroups()));
+        Map<String, List<String>> connectorGroups = new HashMap<>();
+        for (Map.Entry<String, List<String>> entry : config.connectorTransformers().entrySet()) {
+            connectorGroups.put(entry.getKey(), new ArrayList<>(entry.getValue()));
+        }
+        recorder.register(classes, new ArrayList<>(config.transformers()), connectorGroups);
     }
 
     @BuildStep

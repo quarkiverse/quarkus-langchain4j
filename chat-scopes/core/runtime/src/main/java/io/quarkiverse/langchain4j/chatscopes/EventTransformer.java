@@ -38,7 +38,7 @@ import java.lang.annotation.Target;
 @Documented
 public @interface EventTransformer {
     /**
-     * The default group, applied by default, see the {@code quarkus.chatroutes.event-transformer-groups} configuration
+     * The default group, applied by default, see the {@code quarkus.chatroutes.transformers} configuration
      * property.
      */
     String GLOBAL = "_global";
