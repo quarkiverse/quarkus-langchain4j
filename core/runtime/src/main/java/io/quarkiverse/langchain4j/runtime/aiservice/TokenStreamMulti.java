@@ -49,6 +49,7 @@ class TokenStreamMulti extends AbstractMulti<ChatEvent> implements Multi<ChatEve
     private final AiServiceMethodCreateInfo methodCreateInfo;
     private final Object[] methodArgs;
     private final Map<String, ToolExecutor> toolExecutors;
+    private final boolean dynamicToolProvider;
     private final boolean hasRetrievedContents;
     private final boolean switchToWorkerThreadForToolExecution;
     private final boolean isCallerRunningOnWorkerThread;
@@ -59,7 +60,7 @@ class TokenStreamMulti extends AbstractMulti<ChatEvent> implements Multi<ChatEve
      */
     TokenStreamMulti(QuarkusAiServiceContext context, InvocationContext invocationContext,
             AiServiceMethodCreateInfo methodCreateInfo, Object[] methodArgs, Map<String, ToolExecutor> toolExecutors,
-            boolean hasRetrievedContents, boolean switchToWorkerThreadForToolExecution,
+            boolean dynamicToolProvider, boolean hasRetrievedContents, boolean switchToWorkerThreadForToolExecution,
             boolean isCallerRunningOnWorkerThread, TokenStreamFactory tokenStreamFactory) {
         // We need to pass and store the parameters to the constructor because we need to re-create a stream on every subscription.
         this.context = context;
@@ -67,6 +68,7 @@ class TokenStreamMulti extends AbstractMulti<ChatEvent> implements Multi<ChatEve
         this.methodCreateInfo = methodCreateInfo;
         this.methodArgs = methodArgs;
         this.toolExecutors = toolExecutors;
+        this.dynamicToolProvider = dynamicToolProvider;
         this.hasRetrievedContents = hasRetrievedContents;
         this.switchToWorkerThreadForToolExecution = switchToWorkerThreadForToolExecution;
         this.isCallerRunningOnWorkerThread = isCallerRunningOnWorkerThread;
@@ -151,7 +153,7 @@ class TokenStreamMulti extends AbstractMulti<ChatEvent> implements Multi<ChatEve
         try {
             ToolExecutionDispatchingStreamingChatModel model = new ToolExecutionDispatchingStreamingChatModel(
                     context.effectiveStreamingChatModel(methodCreateInfo, methodArgs), context, methodCreateInfo,
-                    toolExecutors, vertxContext, isCallerRunningOnWorkerThread, cancelled);
+                    toolExecutors, dynamicToolProvider, vertxContext, isCallerRunningOnWorkerThread, cancelled);
             streamingChatModel.set(model);
             TokenStream stream = tokenStreamFactory.create(model, cancelled);
             if (hasRetrievedContents) {

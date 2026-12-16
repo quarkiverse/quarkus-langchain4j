@@ -137,12 +137,18 @@ public class QuarkusToolExecutor implements ToolExecutor {
                 log.debugv("Attempting to invoke tool {0} with parameters {1}", context.tool, Arrays.toString(params));
             }
             Object invocationResult = invokerInstance.invoke(context.tool, params);
-            if (invocationResult instanceof Uni<?>) { // TODO CS
+            if (invocationResult instanceof Uni<?>) {
                 if (io.vertx.core.Context.isOnEventLoopThread()) {
                     throw new BlockingToolNotAllowedException(
                             "Cannot execute tools returning Uni on event loop thread due to a tool executor limitation");
                 }
                 invocationResult = ((Uni<?>) invocationResult).await().indefinitely();
+            } else if (invocationResult instanceof CompletionStage<?> stage) {
+                if (io.vertx.core.Context.isOnEventLoopThread()) {
+                    throw new BlockingToolNotAllowedException(
+                            "Cannot execute tools returning CompletionStage on event loop thread due to a tool executor limitation");
+                }
+                invocationResult = joinToolFuture(stage.toCompletableFuture());
             }
             if (invocationResult instanceof ToolExecutionResult ter) {
                 // resultContents(), not resultText(): the latter throws when the tool returned image or
@@ -214,6 +220,23 @@ public class QuarkusToolExecutor implements ToolExecutor {
     }
 
     /**
+     * Waits for the value of a {@code CompletionStage}-returning tool, like {@code DefaultToolExecutor} does for the
+     * synchronous execution path, and rethrows the tool's own failure instead of the {@link CompletionException}
+     * wrapping it, so that the tool execution error handler sees the same exception as for a blocking or
+     * {@code Uni}-returning tool.
+     */
+    private static Object joinToolFuture(CompletableFuture<?> future) {
+        try {
+            return future.join();
+        } catch (CompletionException e) {
+            Throwable cause = e.getCause();
+            sneakyThrow(cause != null ? cause : e);
+            // keep the compiler happy
+            return null;
+        }
+    }
+
+    /**
      * Converts a tool invocation result that already is, or is made of, {@link Content} elements into the
      * contents sent back to the model, mirroring {@code DefaultToolExecutor#toContents}. Returns {@code null}
      * when the result is not content-shaped, in which case it is rendered as text by
@@ -243,8 +266,8 @@ public class QuarkusToolExecutor implements ToolExecutor {
     /**
      * Converts a tool invocation result into the text sent back to the model, mirroring
      * {@code DefaultToolExecutor}: {@code void} becomes {@code "Success"}, a {@link String} is passed through
-     * unchanged, anything else is JSON-encoded. A {@code Uni<String>} is passed through as well, since it has
-     * already been resolved to its item by the time this is called.
+     * unchanged, anything else is JSON-encoded. A {@code Uni<String>} or {@code CompletionStage<String>} is passed
+     * through as well, since it has already been resolved to its value by the time this is called.
      */
     private static String handleResult(ToolInvoker invokerInstance, Object invocationResult) {
         if (invokerInstance.methodMetadata().isReturnsVoid()) {
