@@ -31,6 +31,7 @@ import org.jboss.jandex.AnnotationInstance;
 import org.jboss.jandex.AnnotationTarget;
 import org.jboss.jandex.AnnotationValue;
 import org.jboss.jandex.ClassInfo;
+import org.jboss.jandex.ClassType;
 import org.jboss.jandex.DotName;
 import org.jboss.jandex.FieldInfo;
 import org.jboss.jandex.GenericSignature;
@@ -1139,12 +1140,19 @@ public class ToolProcessor {
         }
 
         // TODO something else?
-        if (type.kind() == Type.Kind.ARRAY || DotNames.LIST.equals(typeName) || DotNames.SET.equals(typeName)) {
+        if (type.kind() == Type.Kind.ARRAY || isCollection(type, index)) {
             ParameterizedType parameterizedType = type.kind() == Type.Kind.PARAMETERIZED_TYPE ? type.asParameterizedType()
                     : null;
 
-            Type elementType = parameterizedType != null ? parameterizedType.arguments().get(0)
-                    : type.asArrayType().component();
+            Type elementType;
+            if (type.kind() == Type.Kind.ARRAY) {
+                elementType = type.asArrayType().component();
+            } else if (parameterizedType != null && parameterizedType.arguments().size() == 1) {
+                elementType = parameterizedType.arguments().get(0);
+            } else {
+                // a raw collection carries no element type, so the items can be anything - same as upstream
+                elementType = ClassType.OBJECT_TYPE;
+            }
 
             JsonSchemaElement element = toJsonSchemaElement(elementType, index, null, context);
 
@@ -1247,6 +1255,41 @@ public class ToolProcessor {
 
     private boolean isComplexType(Type type) {
         return type.kind() == Type.Kind.CLASS || type.kind() == Type.Kind.PARAMETERIZED_TYPE;
+    }
+
+    /**
+     * Whether the type is a {@link Collection} of any kind ({@code Collection}, {@code List}, {@code Set},
+     * {@code ArrayList}, {@code SortedSet}, a user class extending one of those, ...) and so has to be described to
+     * the LLM as a JSON array, like upstream {@code JsonSchemaElementUtils} does with
+     * {@code Collection.class.isAssignableFrom(clazz)}. Application classes are resolved through the index; types
+     * that are not in it (the JDK collection types) are loaded instead.
+     */
+    private static boolean isCollection(Type type, IndexView index) {
+        if (type.kind() != Type.Kind.CLASS && type.kind() != Type.Kind.PARAMETERIZED_TYPE) {
+            return false;
+        }
+        DotName typeName = type.name();
+        if (DotNames.COLLECTION.equals(typeName) || DotNames.LIST.equals(typeName) || DotNames.SET.equals(typeName)) {
+            return true;
+        }
+        ClassInfo classInfo = index.getClassByName(typeName);
+        if (classInfo != null) {
+            for (DotName interfaceName : classInfo.interfaceNames()) {
+                if (isCollection(ClassType.create(interfaceName), index)) {
+                    return true;
+                }
+            }
+            DotName superName = classInfo.superName();
+            return superName != null && !DotNames.OBJECT.equals(superName)
+                    && isCollection(ClassType.create(superName), index);
+        }
+        try {
+            return Collection.class.isAssignableFrom(
+                    JandexUtil.load(type, Thread.currentThread().getContextClassLoader()));
+        } catch (RuntimeException e) {
+            log.debugf(e, "Could not load type '%s' to check whether it is a collection", typeName);
+            return false;
+        }
     }
 
     private boolean isEnum(Type returnType, IndexView index) {
