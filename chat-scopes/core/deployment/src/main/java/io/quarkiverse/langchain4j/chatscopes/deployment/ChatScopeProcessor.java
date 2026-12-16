@@ -7,16 +7,24 @@ import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
+import jakarta.inject.Singleton;
+
 import org.jboss.jandex.AnnotationInstance;
+import org.jboss.jandex.AnnotationTarget;
 import org.jboss.jandex.AnnotationTransformation;
 import org.jboss.jandex.ClassInfo;
 import org.jboss.jandex.DotName;
 import org.jboss.jandex.IndexView;
 import org.jboss.jandex.MethodInfo;
+import org.jboss.jandex.Type;
 import org.jboss.logging.Logger;
 
 import io.quarkiverse.langchain4j.RegisterAiService;
@@ -24,6 +32,7 @@ import io.quarkiverse.langchain4j.chatscopes.ChatRoute;
 import io.quarkiverse.langchain4j.chatscopes.ChatRouteExceptionHandler;
 import io.quarkiverse.langchain4j.chatscopes.ChatScoped;
 import io.quarkiverse.langchain4j.chatscopes.DefaultChatRoute;
+import io.quarkiverse.langchain4j.chatscopes.EventTransformer;
 import io.quarkiverse.langchain4j.chatscopes.InvocationScoped;
 import io.quarkiverse.langchain4j.chatscopes.PerChatScoped;
 import io.quarkiverse.langchain4j.chatscopes.internal.ChatRouteEventBus;
@@ -31,6 +40,7 @@ import io.quarkiverse.langchain4j.chatscopes.internal.ChatRouteRecorder;
 import io.quarkiverse.langchain4j.chatscopes.internal.ChatScopeDefaultMemoryIdProvider;
 import io.quarkiverse.langchain4j.chatscopes.internal.ChatScopeInjectableContext;
 import io.quarkiverse.langchain4j.chatscopes.internal.ChatScopeThreadContextProvider;
+import io.quarkiverse.langchain4j.chatscopes.internal.EventTransformerRecorder;
 import io.quarkiverse.langchain4j.chatscopes.internal.InternalWireInvocationScoped;
 import io.quarkiverse.langchain4j.chatscopes.internal.InvocationScopeDefaultMemoryIdProvider;
 import io.quarkiverse.langchain4j.chatscopes.internal.InvocationScopeInjectableContext;
@@ -67,6 +77,8 @@ public class ChatScopeProcessor {
     public static final DotName CHAT_SCOPED = DotName.createSimple(ChatScoped.class.getName());
     public static final DotName INVOCATION_SCOPED = DotName.createSimple(InvocationScoped.class.getName());
     public static final DotName PER_CHAT_SCOPED = DotName.createSimple(PerChatScoped.class.getName());
+    public static final DotName EVENT_TRANSFORMER = DotName.createSimple(EventTransformer.class);
+    private static final DotName SINGLETON = DotName.createSimple(Singleton.class);
     public static final DotName INVOCATION_SCOPE_DEFAULT_MEMORY_ID_PROVIDER = DotName
             .createSimple(InvocationScopeDefaultMemoryIdProvider.class.getName());
     public static final DotName CHAT_SCOPE_DEFAULT_MEMORY_ID_PROVIDER = DotName
@@ -248,6 +260,120 @@ public class ChatScopeProcessor {
             additionalBeanProducer.produce(AdditionalBeanBuildItem.builder().addBeanClasses(beans)
                     .setDefaultScope(CHAT_SCOPED).setUnremovable().build());
         }
+    }
+
+    @BuildStep
+    public void collectEventTransformers(CombinedIndexBuildItem combinedIndexBuildItem,
+            BuildProducer<EventTransformerBuildItem> transformerProducer,
+            BuildProducer<ReflectiveClassBuildItem> reflectiveClass,
+            BuildProducer<AdditionalBeanBuildItem> additionalBeanProducer) {
+        IndexView index = combinedIndexBuildItem.getIndex();
+        // the annotations @EventTransformer is a meta-annotation of, with the group they declare
+        Map<DotName, String> metaAnnotations = new HashMap<>();
+        for (AnnotationInstance instance : index.getAnnotations(EVENT_TRANSFORMER)) {
+            if (instance.target().kind() == AnnotationTarget.Kind.CLASS
+                    && instance.target().asClass().isAnnotation()) {
+                metaAnnotations.put(instance.target().asClass().name(), instance.value().asString());
+            }
+        }
+        Set<DotName> annotations = new LinkedHashSet<>();
+        annotations.add(EVENT_TRANSFORMER);
+        annotations.addAll(metaAnnotations.keySet());
+
+        Map<String, ClassInfo> classes = new LinkedHashMap<>();
+        for (DotName annotation : annotations) {
+            for (AnnotationInstance instance : index.getAnnotations(annotation)) {
+                ClassInfo transformerClass;
+                if (instance.target().kind() == AnnotationTarget.Kind.CLASS) {
+                    transformerClass = instance.target().asClass();
+                    if (transformerClass.isAnnotation()) {
+                        continue;
+                    }
+                } else if (instance.target().kind() == AnnotationTarget.Kind.METHOD) {
+                    transformerClass = instance.target().asMethod().declaringClass();
+                } else {
+                    continue;
+                }
+                classes.put(transformerClass.name().toString(), transformerClass);
+            }
+        }
+        if (classes.isEmpty()) {
+            return;
+        }
+        for (ClassInfo transformerClass : classes.values()) {
+            validateEventTransformerClass(transformerClass, metaAnnotations);
+        }
+        for (String className : classes.keySet()) {
+            reflectiveClass.produce(ReflectiveClassBuildItem.builder(className).methods().build());
+            transformerProducer.produce(new EventTransformerBuildItem(className));
+        }
+        additionalBeanProducer.produce(AdditionalBeanBuildItem.builder().addBeanClasses(classes.keySet())
+                .setDefaultScope(SINGLETON).setUnremovable().build());
+    }
+
+    private static void validateEventTransformerClass(ClassInfo transformerClass, Map<DotName, String> metaAnnotations) {
+        String className = transformerClass.name().toString();
+        if (transformerClass.isInterface() || Modifier.isAbstract(transformerClass.flags())) {
+            throw new RuntimeException(String.format(
+                    "@EventTransformer is not allowed on interfaces or abstract classes: '%s'", className));
+        }
+        eventTransformerGroup(transformerClass.declaredAnnotations(), metaAnnotations, "class '" + className + "'");
+        for (MethodInfo method : transformerClass.methods()) {
+            String where = "method '" + method.name() + "' of class '" + className + "'";
+            String group = eventTransformerGroup(method.declaredAnnotations(), metaAnnotations, where);
+            if (group == null) {
+                continue;
+            }
+            if (!Modifier.isPublic(method.flags()) || Modifier.isStatic(method.flags())) {
+                throw new RuntimeException(String.format(
+                        "Event transformer %s must be a public instance method", where));
+            }
+            if (method.parametersCount() != 1) {
+                throw new RuntimeException(String.format(
+                        "Event transformer %s must take exactly one parameter", where));
+            }
+            if (method.returnType().kind() == Type.Kind.VOID) {
+                throw new RuntimeException(String.format("Event transformer %s must return a value", where));
+            }
+        }
+    }
+
+    /**
+     * @return the event transformer group declared on a class or a method, or {@code null} if there is none
+     */
+    private static String eventTransformerGroup(Collection<AnnotationInstance> declared,
+            Map<DotName, String> metaAnnotations, String where) {
+        String found = null;
+        for (AnnotationInstance annotation : declared) {
+            if (annotation.name().equals(EVENT_TRANSFORMER)) {
+                // a direct @EventTransformer wins over meta-annotations
+                return annotation.value().asString();
+            }
+            String group = metaAnnotations.get(annotation.name());
+            if (group == null) {
+                continue;
+            }
+            if (found != null && !found.equals(group)) {
+                throw new RuntimeException(String.format(
+                        "Ambiguous event transformer group on %s: '%s' and '%s'", where, found, group));
+            }
+            found = group;
+        }
+        return found;
+    }
+
+    @BuildStep
+    @Record(STATIC_INIT)
+    public void registerEventTransformers(EventTransformerRecorder recorder, RecorderContext context,
+            List<EventTransformerBuildItem> transformers) {
+        if (transformers.isEmpty()) {
+            return;
+        }
+        List<Class<?>> classes = new ArrayList<>();
+        for (EventTransformerBuildItem transformer : transformers) {
+            classes.add(context.classProxy(transformer.getClassName()));
+        }
+        recorder.register(classes);
     }
 
     @BuildStep
