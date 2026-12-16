@@ -1,5 +1,7 @@
 package io.quarkiverse.langchain4j.chatscopes.internal;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Stack;
 import java.util.function.Function;
 
@@ -13,7 +15,11 @@ import io.quarkiverse.langchain4j.chatscopes.spi.ConnectorContext;
 final public class ServerChatRouteContext implements ChatRouteContext {
     protected final ConnectorContext delegate;
     protected final ServerResponseChannel wrapper = new ServerResponseChannel();
-    protected final Stack<EventTransfomerRepository> transformers = new Stack<>();
+    /**
+     * Event transformers, by level. Only the top level applies, and its repositories are searched in the order they
+     * were added.
+     */
+    protected final Stack<List<EventTransformerRepository>> transformers = new Stack<>();
 
     public ServerChatRouteContext(ConnectorContext delegate) {
         this.delegate = delegate;
@@ -24,8 +30,26 @@ final public class ServerChatRouteContext implements ChatRouteContext {
         return delegate.request();
     }
 
-    public void pushTransformers(EventTransfomerRepository transformers) {
-        this.transformers.push(transformers);
+    /**
+     * Pushes a new level of event transformers, which replaces the levels below it until it is popped.
+     */
+    public void pushTransformers(EventTransformerRepository... transformers) {
+        List<EventTransformerRepository> level = new ArrayList<>(transformers.length);
+        for (EventTransformerRepository repository : transformers) {
+            level.add(repository);
+        }
+        this.transformers.push(level);
+    }
+
+    /**
+     * Adds event transformers to the current level, after the repositories already there. Creates the level when the
+     * stack is empty.
+     */
+    public void addTransformers(EventTransformerRepository transformers) {
+        if (this.transformers.isEmpty()) {
+            this.transformers.push(new ArrayList<>());
+        }
+        this.transformers.peek().add(transformers);
     }
 
     public void popTransformers() {
@@ -81,10 +105,12 @@ final public class ServerChatRouteContext implements ChatRouteContext {
         @Override
         public void event(String eventType, Object data) {
             Function<Object, ChatRouteEvent> transformer = null;
-            for (EventTransfomerRepository rep : transformers) {
-                transformer = rep.getEventTransformer(eventType, data);
-                if (transformer != null) {
-                    break;
+            if (!transformers.isEmpty()) {
+                for (EventTransformerRepository rep : transformers.peek()) {
+                    transformer = rep.getEventTransformer(eventType, data);
+                    if (transformer != null) {
+                        break;
+                    }
                 }
             }
             if (transformer != null) {

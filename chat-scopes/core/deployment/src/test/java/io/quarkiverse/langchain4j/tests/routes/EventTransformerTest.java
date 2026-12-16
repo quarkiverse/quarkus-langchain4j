@@ -117,6 +117,11 @@ public class EventTransformerTest {
         final List<Sent> sent = new ArrayList<>();
 
         @Override
+        public String name() {
+            return "test";
+        }
+
+        @Override
         public ChatRouteContext.Request request() {
             return new ChatRouteContext.Request() {
                 @Override

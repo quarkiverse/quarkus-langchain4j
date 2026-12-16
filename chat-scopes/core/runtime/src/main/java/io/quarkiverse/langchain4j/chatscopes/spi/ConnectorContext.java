@@ -7,6 +7,12 @@ import io.quarkiverse.langchain4j.chatscopes.ChatRouteContext;
  */
 public interface ConnectorContext {
 
+    /**
+     * The name of the connector serving the chat route invocation, such as {@code websocket} or {@code ssh}. Each
+     * connector sets its own name.
+     */
+    String name();
+
     ChatRouteContext.Request request();
 
     ConnectorResponse response();

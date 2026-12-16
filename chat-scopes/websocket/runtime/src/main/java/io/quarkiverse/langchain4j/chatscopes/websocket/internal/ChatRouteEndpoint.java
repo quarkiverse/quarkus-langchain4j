@@ -65,6 +65,11 @@ public class ChatRouteEndpoint {
         }
 
         @Override
+        public String name() {
+            return "websocket";
+        }
+
+        @Override
         public ChatRouteContext.Request request() {
             return request;
         }
