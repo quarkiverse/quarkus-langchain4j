@@ -225,9 +225,7 @@ public class McpProcessor {
                                         micrometerPresent && configuredClients.containsKey(client)
                                                 && configuredClients.get(client).metricsEnabled(),
                                         hasResourceUpdatedObserver,
-                                        openTelemetrySdkBuildItem.isPresent()
-                                                ? openTelemetrySdkBuildItem.get().isRuntimeEnabled()
-                                                : null))
+                                        openTelemetryPresent))
                         .done());
             });
             // generate a tool provider if configured to do so

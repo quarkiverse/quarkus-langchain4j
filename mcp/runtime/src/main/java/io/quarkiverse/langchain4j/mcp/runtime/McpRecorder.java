@@ -60,7 +60,7 @@ public class McpRecorder {
             ShutdownContext shutdown,
             boolean addMetrics,
             boolean hasResourceUpdatedObserver,
-            RuntimeValue<Boolean> openTelemetryEnabled) {
+            boolean openTelemetryPresent) {
         return new Function<>() {
             @Override
             public McpClient apply(SyntheticCreationalContext<McpClient> context) {
@@ -134,9 +134,7 @@ public class McpRecorder {
                     builder.onResourceUpdated(new McpResourceUpdatedHandler());
                 }
                 addObservability(builder, key, addMetrics,
-                        openTelemetryEnabled != null &&
-                                openTelemetryEnabled.getValue() &&
-                                mcpRuntimeConfiguration.getValue().tracingEnabled());
+                        openTelemetryPresent && mcpRuntimeConfiguration.getValue().tracingEnabled());
                 runtimeConfig.protocolVersion().ifPresent(builder::protocolVersion);
                 builder.subscribeToToolListChanges(runtimeConfig.subscribeToToolListChanges());
                 builder.subscribeToPromptListChanges(runtimeConfig.subscribeToPromptListChanges());
