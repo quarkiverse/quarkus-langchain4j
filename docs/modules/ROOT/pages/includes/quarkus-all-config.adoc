@@ -12969,6 +12969,53 @@ endif::add-copy-button-to-env-var[]
 |`+++10M+++`
 
 
+h|[.extension-name]##Quarkus LangChain4j - Chat Scopes##
+h|Type
+h|Default
+
+a|icon:lock[title=Fixed at build time] [[quarkus-langchain4j-chat-scopes_quarkus-chatroutes-transformers]] [.property-path]##link:#quarkus-langchain4j-chat-scopes_quarkus-chatroutes-transformers[`+++quarkus.chatroutes.transformers+++`]##
+ifdef::add-copy-button-to-config-props[]
+config_property_copy_button:+++quarkus.chatroutes.transformers+++[]
+endif::add-copy-button-to-config-props[]
+
+
+[.description]
+--
+The event transformer groups applied to the events of every chat route, as declared by `EventTransformer++#++value()`. When more than one group transforms the same event, the group listed first wins. A group that declares no transformer is ignored.
+
+
+ifdef::add-copy-button-to-env-var[]
+Environment variable: env_var_with_copy_button:+++QUARKUS_CHATROUTES_TRANSFORMERS+++[]
+endif::add-copy-button-to-env-var[]
+ifndef::add-copy-button-to-env-var[]
+Environment variable: `+++QUARKUS_CHATROUTES_TRANSFORMERS+++`
+endif::add-copy-button-to-env-var[]
+--
+|list of string
+|`+++_global+++`
+
+a|icon:lock[title=Fixed at build time] [[quarkus-langchain4j-chat-scopes_quarkus-chatroutes-transformers-connector]] [.property-path]##link:#quarkus-langchain4j-chat-scopes_quarkus-chatroutes-transformers-connector[`+++quarkus.chatroutes.transformers."connector"+++`]##
+ifdef::add-copy-button-to-config-props[]
+config_property_copy_button:+++quarkus.chatroutes.transformers."connector"+++[]
+endif::add-copy-button-to-config-props[]
+
+
+[.description]
+--
+The event transformer groups applied to the events of the chat routes served by a connector, by connector name,
+
+
+ifdef::add-copy-button-to-env-var[]
+Environment variable: env_var_with_copy_button:+++QUARKUS_CHATROUTES_TRANSFORMERS__CONNECTOR_+++[]
+endif::add-copy-button-to-env-var[]
+ifndef::add-copy-button-to-env-var[]
+Environment variable: `+++QUARKUS_CHATROUTES_TRANSFORMERS__CONNECTOR_+++`
+endif::add-copy-button-to-env-var[]
+--
+|Map<String,List<String>>
+|
+
+
 h|[.extension-name]##Quarkus LangChain4j - Chroma##
 h|Type
 h|Default

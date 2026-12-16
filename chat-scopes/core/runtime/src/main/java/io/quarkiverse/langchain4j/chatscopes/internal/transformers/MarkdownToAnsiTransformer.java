@@ -3,6 +3,8 @@ package io.quarkiverse.langchain4j.chatscopes.internal.transformers;
 import java.util.ArrayList;
 import java.util.List;
 
+import jakarta.inject.Singleton;
+
 import org.commonmark.node.AbstractVisitor;
 import org.commonmark.node.BlockQuote;
 import org.commonmark.node.BulletList;
@@ -29,13 +31,22 @@ import org.commonmark.node.Text;
 import org.commonmark.node.ThematicBreak;
 import org.commonmark.parser.Parser;
 
+import io.quarkiverse.langchain4j.chatscopes.ErrorEvent;
+import io.quarkiverse.langchain4j.chatscopes.EventTransformer;
+import io.quarkiverse.langchain4j.chatscopes.ThinkingEvent;
+
 /**
  * Converts markdown into text decorated with ANSI escape sequences, suitable for display in a terminal.
  * <p>
  * Headings, emphasis, inline code, code blocks, links, block quotes, lists and thematic breaks are rendered with
  * terminal styles. Raw HTML is passed through unchanged.
+ * <p>
+ * {@link #thinkingConvert(String)} renders the same elements in a lighter style, faint and italic without bold, for
+ * the thinking text of a model. {@link #errorConvert(String)} renders them in red, for error messages.
  */
-public final class MarkdownToAnsiTransformer {
+@EventTransformer("markdown-to-ansi")
+@Singleton
+public class MarkdownToAnsiTransformer {
 
     static final String ESC = "\u001B[";
     static final String RESET = ESC + "0m";
@@ -49,13 +60,118 @@ public final class MarkdownToAnsiTransformer {
     static final String YELLOW = "33";
     static final String MAGENTA = "35";
     static final String GREEN = "32";
+    static final String WHITE = "37";
+    static final String GRAY = "90";
+    static final String RED = "31";
+
+    /**
+     * The styles of the rendered elements. Each style is a list of SGR codes.
+     */
+    private static final class Theme {
+        final String[] base;
+        final String[] heading1;
+        final String[] heading2;
+        final String[] heading3;
+        final String[] strong;
+        final String[] emphasis;
+        final String[] code;
+        final String[] codeBlock;
+        final String[] link;
+        final String[] muted;
+        final String[] quote;
+        final String[] quoteBar;
+        final String[] marker;
+
+        Theme(String[] base, String[] heading1, String[] heading2, String[] heading3, String[] strong,
+                String[] emphasis, String[] code, String[] codeBlock, String[] link, String[] muted, String[] quote,
+                String[] quoteBar, String[] marker) {
+            this.base = base;
+            this.heading1 = heading1;
+            this.heading2 = heading2;
+            this.heading3 = heading3;
+            this.strong = strong;
+            this.emphasis = emphasis;
+            this.code = code;
+            this.codeBlock = codeBlock;
+            this.link = link;
+            this.muted = muted;
+            this.quote = quote;
+            this.quoteBar = quoteBar;
+            this.marker = marker;
+        }
+    }
+
+    private static final String[] NONE = {};
+
+    private static final Theme DEFAULT_THEME = new Theme(
+            NONE, // base
+            new String[] { BOLD, UNDERLINE, MAGENTA }, // heading 1
+            new String[] { BOLD, BLUE }, // heading 2
+            new String[] { BOLD, CYAN }, // heading 3 and below
+            new String[] { BOLD }, // strong
+            new String[] { ITALIC }, // emphasis
+            new String[] { YELLOW }, // inline code
+            new String[] { GREEN }, // code block
+            new String[] { UNDERLINE, BLUE }, // link
+            new String[] { DIM }, // muted: link destinations, images, thematic breaks
+            new String[] { ITALIC }, // block quote
+            new String[] { DIM }, // block quote bar
+            new String[] { BOLD }); // list marker
+
+    /**
+     * Faint and italic throughout. Bold is avoided: most terminals cannot show bold and faint text together.
+     */
+    private static final Theme THINKING_THEME = new Theme(
+            new String[] { DIM, ITALIC }, // base
+            new String[] { UNDERLINE, MAGENTA }, // heading 1
+            new String[] { BLUE }, // heading 2
+            new String[] { CYAN }, // heading 3 and below
+            new String[] { WHITE }, // strong
+            new String[] { UNDERLINE }, // emphasis, the text is already italic
+            new String[] { YELLOW }, // inline code
+            new String[] { GREEN }, // code block
+            new String[] { UNDERLINE, BLUE }, // link
+            new String[] { GRAY }, // muted: link destinations, images, thematic breaks
+            NONE, // block quote, the text is already italic
+            new String[] { DIM, GRAY }, // block quote bar
+            new String[] { DIM }); // list marker
+
+    /**
+     * Red throughout, for error messages. Code keeps its own color so it stays readable.
+     */
+    private static final Theme ERROR_THEME = new Theme(
+            new String[] { RED }, // base
+            new String[] { BOLD, UNDERLINE }, // heading 1
+            new String[] { BOLD }, // heading 2
+            new String[] { BOLD }, // heading 3 and below
+            new String[] { BOLD }, // strong
+            new String[] { ITALIC }, // emphasis
+            new String[] { YELLOW }, // inline code
+            new String[] { YELLOW }, // code block
+            new String[] { UNDERLINE }, // link
+            new String[] { DIM }, // muted: link destinations, images, thematic breaks
+            new String[] { ITALIC }, // block quote
+            new String[] { DIM, RED }, // block quote bar
+            new String[] { BOLD, RED }); // list marker
 
     private static final Parser PARSER = Parser.builder().build();
 
     private static final String[] BULLETS = { "•", "◦", "▪" };
     private static final int THEMATIC_BREAK_WIDTH = 40;
 
-    private MarkdownToAnsiTransformer() {
+    public MarkdownToAnsiTransformer() {
+    }
+
+    public String messageToAnsi(String message) {
+        return convert(message);
+    }
+
+    public String thinkingtoAnsi(@ThinkingEvent String message) {
+        return thinkingConvert(message);
+    }
+
+    public String errorToAnsi(@ErrorEvent String message) {
+        return errorConvert(message);
     }
 
     /**
@@ -65,11 +181,36 @@ public final class MarkdownToAnsiTransformer {
      * @return the ANSI decorated text, never {@code null}
      */
     public static String convert(String markdown) {
+        return render(markdown, DEFAULT_THEME);
+    }
+
+    /**
+     * Converts markdown into ANSI decorated text styled as the thinking of a model: faint and italic, with lighter
+     * colors and no bold.
+     *
+     * @param markdown the markdown to convert, may be {@code null}
+     * @return the ANSI decorated text, never {@code null}
+     */
+    public static String thinkingConvert(String markdown) {
+        return render(markdown, THINKING_THEME);
+    }
+
+    /**
+     * Converts markdown into ANSI decorated text styled as an error: red, with bold headings and markers.
+     *
+     * @param markdown the markdown to convert, may be {@code null}
+     * @return the ANSI decorated text, never {@code null}
+     */
+    public static String errorConvert(String markdown) {
+        return render(markdown, ERROR_THEME);
+    }
+
+    private static String render(String markdown, Theme theme) {
         if (markdown == null || markdown.isEmpty()) {
             return "";
         }
         Node document = PARSER.parse(markdown);
-        AnsiRenderer renderer = new AnsiRenderer();
+        AnsiRenderer renderer = new AnsiRenderer(theme);
         document.accept(renderer);
         return renderer.result();
     }
@@ -99,10 +240,19 @@ public final class MarkdownToAnsiTransformer {
 
     private static final class AnsiRenderer extends AbstractVisitor {
 
+        private final Theme theme;
         private final StringBuilder out = new StringBuilder();
         private final List<Prefix> prefixes = new ArrayList<>();
         private final List<String> styles = new ArrayList<>();
         private boolean atLineStart = true;
+
+        AnsiRenderer(Theme theme) {
+            this.theme = theme;
+            // the base style stays at the bottom of the stack, so it is applied to every line
+            for (String code : theme.base) {
+                styles.add(code);
+            }
+        }
 
         String result() {
             int end = out.length();
@@ -126,25 +276,17 @@ public final class MarkdownToAnsiTransformer {
         @Override
         public void visit(Heading heading) {
             separateBlock(heading);
-            int pushed = 0;
-            pushStyle(BOLD);
-            pushed++;
+            String[] style;
             if (heading.getLevel() == 1) {
-                pushStyle(UNDERLINE);
-                pushed++;
-                pushStyle(MAGENTA);
-                pushed++;
+                style = theme.heading1;
             } else if (heading.getLevel() == 2) {
-                pushStyle(BLUE);
-                pushed++;
+                style = theme.heading2;
             } else {
-                pushStyle(CYAN);
-                pushed++;
+                style = theme.heading3;
             }
+            pushStyles(style);
             visitChildren(heading);
-            for (int i = 0; i < pushed; i++) {
-                popStyle();
-            }
+            popStyles(style);
         }
 
         @Override
@@ -156,11 +298,11 @@ public final class MarkdownToAnsiTransformer {
         @Override
         public void visit(BlockQuote blockQuote) {
             separateBlock(blockQuote);
-            String bar = ESC + DIM + "m│" + RESET + " ";
+            String bar = styled(theme.quoteBar, "│") + " ";
             prefixes.add(new Prefix(bar, bar));
-            pushStyle(ITALIC);
+            pushStyles(theme.quote);
             visitChildren(blockQuote);
-            popStyle();
+            popStyles(theme.quote);
             prefixes.remove(prefixes.size() - 1);
         }
 
@@ -207,9 +349,9 @@ public final class MarkdownToAnsiTransformer {
         @Override
         public void visit(ThematicBreak thematicBreak) {
             separateBlock(thematicBreak);
-            pushStyle(DIM);
+            pushStyles(theme.muted);
             write("─".repeat(THEMATIC_BREAK_WIDTH));
-            popStyle();
+            popStyles(theme.muted);
         }
 
         @Override
@@ -233,46 +375,44 @@ public final class MarkdownToAnsiTransformer {
 
         @Override
         public void visit(Emphasis emphasis) {
-            pushStyle(ITALIC);
+            pushStyles(theme.emphasis);
             visitChildren(emphasis);
-            popStyle();
+            popStyles(theme.emphasis);
         }
 
         @Override
         public void visit(StrongEmphasis strongEmphasis) {
-            pushStyle(BOLD);
+            pushStyles(theme.strong);
             visitChildren(strongEmphasis);
-            popStyle();
+            popStyles(theme.strong);
         }
 
         @Override
         public void visit(Code code) {
-            pushStyle(YELLOW);
+            pushStyles(theme.code);
             write(code.getLiteral());
-            popStyle();
+            popStyles(theme.code);
         }
 
         @Override
         public void visit(Link link) {
             int start = out.length();
-            pushStyle(UNDERLINE);
-            pushStyle(BLUE);
+            pushStyles(theme.link);
             visitChildren(link);
-            popStyle();
-            popStyle();
+            popStyles(theme.link);
             String destination = link.getDestination();
             boolean hasText = link.getFirstChild() != null;
             if (destination != null && !destination.isEmpty()
                     && (!hasText || !out.substring(start).contains(destination))) {
-                pushStyle(DIM);
+                pushStyles(theme.muted);
                 write(hasText ? " (" + destination + ")" : destination);
-                popStyle();
+                popStyles(theme.muted);
             }
         }
 
         @Override
         public void visit(Image image) {
-            pushStyle(DIM);
+            pushStyles(theme.muted);
             write("[image: ");
             visitChildren(image);
             write("]");
@@ -280,7 +420,7 @@ public final class MarkdownToAnsiTransformer {
             if (destination != null && !destination.isEmpty()) {
                 write(" (" + destination + ")");
             }
-            popStyle();
+            popStyles(theme.muted);
         }
 
         @Override
@@ -303,9 +443,9 @@ public final class MarkdownToAnsiTransformer {
         private void writeCodeBlock(String literal) {
             String code = stripTrailingNewlines(literal);
             prefixes.add(new Prefix("  ", "  "));
-            pushStyle(GREEN);
+            pushStyles(theme.codeBlock);
             write(code);
-            popStyle();
+            popStyles(theme.codeBlock);
             prefixes.remove(prefixes.size() - 1);
         }
 
@@ -339,7 +479,7 @@ public final class MarkdownToAnsiTransformer {
             return false;
         }
 
-        private static String marker(ListItem listItem) {
+        private String marker(ListItem listItem) {
             Node parent = listItem.getParent();
             if (parent instanceof OrderedList) {
                 OrderedList list = (OrderedList) parent;
@@ -354,7 +494,7 @@ public final class MarkdownToAnsiTransformer {
                 if (delimiter == null) {
                     delimiter = ".";
                 }
-                return ESC + BOLD + "m" + number + delimiter + RESET + " ";
+                return styled(theme.marker, number + delimiter) + " ";
             }
             int depth = 0;
             Node ancestor = parent != null ? parent.getParent() : null;
@@ -364,7 +504,7 @@ public final class MarkdownToAnsiTransformer {
                 }
                 ancestor = ancestor.getParent();
             }
-            return ESC + BOLD + "m" + BULLETS[depth % BULLETS.length] + RESET + " ";
+            return styled(theme.marker, BULLETS[depth % BULLETS.length]) + " ";
         }
 
         private void write(String text) {
@@ -411,6 +551,18 @@ public final class MarkdownToAnsiTransformer {
             applyStyles();
         }
 
+        private void pushStyles(String[] codes) {
+            for (String code : codes) {
+                pushStyle(code);
+            }
+        }
+
+        private void popStyles(String[] codes) {
+            for (int i = 0; i < codes.length; i++) {
+                popStyle();
+            }
+        }
+
         private void pushStyle(String code) {
             styles.add(code);
             if (!atLineStart) {
@@ -439,6 +591,23 @@ public final class MarkdownToAnsiTransformer {
             }
             out.append('m');
         }
+    }
+
+    /**
+     * @return the text wrapped in the SGR codes and a reset, or the text alone when there is no code
+     */
+    private static String styled(String[] codes, String text) {
+        if (codes.length == 0) {
+            return text;
+        }
+        StringBuilder styled = new StringBuilder(ESC);
+        for (int i = 0; i < codes.length; i++) {
+            if (i > 0) {
+                styled.append(';');
+            }
+            styled.append(codes[i]);
+        }
+        return styled.append('m').append(text).append(RESET).toString();
     }
 
     private static String stripTrailingNewlines(String text) {

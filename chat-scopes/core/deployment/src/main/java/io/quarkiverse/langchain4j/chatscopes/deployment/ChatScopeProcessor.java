@@ -49,6 +49,8 @@ import io.quarkiverse.langchain4j.chatscopes.internal.InvocationScopeThreadConte
 import io.quarkiverse.langchain4j.chatscopes.internal.PerChatScopeInjectableContext;
 import io.quarkiverse.langchain4j.chatscopes.internal.RequestScopedChatRouteContext;
 import io.quarkiverse.langchain4j.chatscopes.internal.SessionThreadContextProvider;
+import io.quarkiverse.langchain4j.chatscopes.internal.transformers.MarkdownToAnsiTransformer;
+import io.quarkiverse.langchain4j.chatscopes.internal.transformers.MarkdownToHtmlTransformer;
 import io.quarkiverse.langchain4j.deployment.DeclarativeAiServiceBuildItem;
 import io.quarkus.arc.deployment.AdditionalBeanBuildItem;
 import io.quarkus.arc.deployment.AnnotationsTransformerBuildItem;
@@ -388,7 +390,8 @@ public class ChatScopeProcessor {
     void registerBeans(BuildProducer<AdditionalBeanBuildItem> producer) {
         producer.produce(
                 AdditionalBeanBuildItem.builder()
-                        .addBeanClasses(InvocationScopeInterceptor.class, RequestScopedChatRouteContext.class)
+                        .addBeanClasses(InvocationScopeInterceptor.class, RequestScopedChatRouteContext.class,
+                                MarkdownToAnsiTransformer.class, MarkdownToHtmlTransformer.class)
                         .setUnremovable()
                         .build());
         // removeable
