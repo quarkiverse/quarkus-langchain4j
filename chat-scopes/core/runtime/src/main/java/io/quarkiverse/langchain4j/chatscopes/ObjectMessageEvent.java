@@ -17,7 +17,7 @@ import java.lang.annotation.Target;
  * @see EventType
  */
 @EventType(ChatRouteConstants.OBJECT_MESSAGE)
-@Target({ ElementType.METHOD, ElementType.TYPE })
+@Target({ ElementType.METHOD, ElementType.TYPE, ElementType.PARAMETER })
 @Retention(RetentionPolicy.RUNTIME)
 @Documented
 public @interface ObjectMessageEvent {

@@ -24,8 +24,10 @@ import java.lang.annotation.Target;
  * </pre>
  *
  * The event type is taken from the chat route method first, then from the class of the returned value.
+ *
+ * On the parameter of an {@link EventTransformer} method, it specifies which event type the transformer accepts.
  */
-@Target({ ElementType.METHOD, ElementType.TYPE, ElementType.ANNOTATION_TYPE })
+@Target({ ElementType.METHOD, ElementType.TYPE, ElementType.PARAMETER, ElementType.ANNOTATION_TYPE })
 @Retention(RetentionPolicy.RUNTIME)
 @Documented
 public @interface EventType {
