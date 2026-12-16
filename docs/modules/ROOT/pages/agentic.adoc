@@ -992,6 +992,7 @@ public class StoryCreatorWithHumanInTheLoop {
 By default an `AgenticScope` lives only in memory, so a workflow waiting for a human answer is lost when the application stops.
 To keep it, declare one bean implementing `dev.langchain4j.agentic.scope.AgenticScopeStore`. If there are several, mark the one to use with `@Alternative` and `@Priority`; otherwise the build fails.
 The extension sets it on the workflows, supervisors and planner agents it creates, and the agentic system uses the one of its root agent, so there is no need to call `AgenticScopePersister.setStore(...)`.
+If the application needs another store for its own use, give that bean a custom CDI qualifier: the extension ignores it, and the agents keep using the one without a qualifier. Do not use `@Named` instead of a custom qualifier: CDI treats a bean with only a name as if it had no qualifier, so the build would fail because there are two stores.
 An agentic system built with the `AgenticServices` builders is not created by the extension: inject the store and pass it to the builder of its root agent with `agenticScopeStore(store)`.
 
 [source,java]
