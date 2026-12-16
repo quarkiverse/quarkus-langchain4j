@@ -37,6 +37,7 @@ import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.output.FinishReason;
+import dev.langchain4j.model.output.TokenUsage;
 import dev.langchain4j.service.MemoryId;
 import dev.langchain4j.service.Result;
 import dev.langchain4j.service.guardrail.OutputGuardrails;
@@ -59,7 +60,8 @@ public class OutputGuardrailRepromptWithToolCallTest {
                     root.addClasses(OrderAssistant.class, LimitedOrderAssistant.class, ImmediateOrderAssistant.class,
                             ThreeRoundTripsAssistant.class, FourRoundTripsAssistant.class, OrderTools.class,
                             ImmediateOrderTools.class, TrackingNumberRequired.class, ParcelTrackingNumbersRequired.class,
-                            OneWordRequired.class, OrderModel.class, OrderModelSupplier.class, Memories.class);
+                            OneWordRequired.class, OneWordStatus.class, OrderModel.class, OrderModelSupplier.class,
+                            Memories.class);
                 }
             });
 
@@ -151,6 +153,9 @@ public class OutputGuardrailRepromptWithToolCallTest {
         assertThat(result.intermediateResponses()).hasSize(2);
         assertThat(result.intermediateResponses().get(1).aiMessage().toolExecutionRequests().get(0).name())
                 .isEqualTo("trackingNumber");
+        assertThat(result.finalResponse().aiMessage().text()).isEqualTo("Order 42 has shipped, tracking number TRK-42.");
+        // the tool call and the answer of the first pass, then those of the reprompt
+        assertThat(result.tokenUsage().totalTokenCount()).isEqualTo(48);
     }
 
     @Test
@@ -164,6 +169,21 @@ public class OutputGuardrailRepromptWithToolCallTest {
         assertThat(result.finishReason()).isEqualTo(FinishReason.TOOL_EXECUTION);
         assertThat(toolNames(result.toolExecutions())).containsExactly("orderStatus", "trackingNumber");
         assertThat(result.toolExecutions().get(1).result()).isEqualTo("TRK-42");
+        assertThat(result.finalResponse().aiMessage().toolExecutionRequests().get(0).name()).isEqualTo("trackingNumber");
+        // the tool call and the answer of the first pass, then the tool call of the reprompt
+        assertThat(result.tokenUsage().totalTokenCount()).isEqualTo(36);
+    }
+
+    @Test
+    @ActivateRequestContext
+    void resultOfRepromptAnsweredWithText() {
+        Result<String> result = assistant.status("order-11", "Where is order 42?");
+
+        assertThat(result.content()).isEqualTo("Shipped");
+        // the answer to the reprompt as the model gave it, before the guardrail rewrote it
+        assertThat(result.finalResponse().aiMessage().text()).isEqualTo("Shipped.");
+        // the tool call and the answer of the first pass, then the answer to the reprompt
+        assertThat(result.tokenUsage().totalTokenCount()).isEqualTo(36);
     }
 
     @Test
@@ -251,6 +271,9 @@ public class OutputGuardrailRepromptWithToolCallTest {
 
         @OutputGuardrails(OneWordRequired.class)
         String shortAnswer(@MemoryId String memoryId, @dev.langchain4j.service.UserMessage String message);
+
+        @OutputGuardrails(OneWordStatus.class)
+        Result<String> status(@MemoryId String memoryId, @dev.langchain4j.service.UserMessage String message);
     }
 
     @RegisterAiService(chatLanguageModelSupplier = OrderModelSupplier.class, chatMemoryProviderSupplier = Memories.class, tools = OrderTools.class, maxToolCallsPerResponse = 1)
@@ -377,6 +400,22 @@ public class OutputGuardrailRepromptWithToolCallTest {
         }
     }
 
+    /**
+     * Like {@link OneWordRequired}, but it also drops the punctuation of the answer it accepts.
+     */
+    @ApplicationScoped
+    public static class OneWordStatus implements OutputGuardrail {
+
+        @Override
+        public OutputGuardrailResult validate(AiMessage responseFromLLM) {
+            String text = responseFromLLM.text();
+            if (text != null && !text.contains(" ")) {
+                return successWith(text.replace(".", ""));
+            }
+            return reprompt("Too long", "Answer in one word.");
+        }
+    }
+
     public static class OrderModelSupplier implements Supplier<ChatModel> {
 
         @Override
@@ -415,7 +454,7 @@ public class OutputGuardrailRepromptWithToolCallTest {
         }
 
         private static ChatResponse answer(String text) {
-            return ChatResponse.builder().aiMessage(AiMessage.from(text)).build();
+            return ChatResponse.builder().aiMessage(AiMessage.from(text)).tokenUsage(new TokenUsage(10, 2)).build();
         }
 
         private static ChatResponse callTools(String... names) {
@@ -427,7 +466,7 @@ public class OutputGuardrailRepromptWithToolCallTest {
                         .arguments("{\"orderId\": 42}")
                         .build());
             }
-            return ChatResponse.builder().aiMessage(AiMessage.from(requests)).build();
+            return ChatResponse.builder().aiMessage(AiMessage.from(requests)).tokenUsage(new TokenUsage(10, 2)).build();
         }
     }
 

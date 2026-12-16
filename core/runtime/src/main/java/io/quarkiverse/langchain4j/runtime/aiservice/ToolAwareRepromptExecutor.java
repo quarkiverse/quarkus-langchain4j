@@ -14,6 +14,7 @@ import dev.langchain4j.model.chat.ChatExchange;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.request.ChatRequestParameters;
 import dev.langchain4j.model.chat.response.ChatResponse;
+import dev.langchain4j.model.output.TokenUsage;
 import dev.langchain4j.service.tool.ToolExecution;
 import dev.langchain4j.service.tool.ToolServiceContext;
 import dev.langchain4j.service.tool.ToolServiceResult;
@@ -29,9 +30,9 @@ import dev.langchain4j.service.tool.ToolServiceResult;
  * Like the reprompt, the messages of this tool loop are not added to the chat memory: the answer that the output
  * guardrails accept replaces the last AI message of the memory.
  * <p>
- * The tool loops of the reprompts are part of the invocation: they share its limit on tool calling round trips, and
- * their tool executions are reported with those of the invocation. A tool that returns immediately ends the invocation,
- * as it does outside a reprompt.
+ * The reprompts are part of the invocation. Their tool loops share its limit on tool calling round trips, their model
+ * calls count in its token usage, their tool executions are reported with its own, and the answer to the last reprompt
+ * is its final response. A tool that returns immediately ends the invocation, as it does outside a reprompt.
  */
 final class ToolAwareRepromptExecutor implements ChatExecutor {
 
@@ -48,6 +49,8 @@ final class ToolAwareRepromptExecutor implements ChatExecutor {
     private int roundTrips;
     private final List<ToolExecution> repromptToolExecutions = new ArrayList<>();
     private final List<ChatResponse> repromptIntermediateResponses = new ArrayList<>();
+    private TokenUsage repromptTokenUsage;
+    private ChatResponse lastResponse;
 
     /**
      * @param delegate the executor that sends the reprompt to the model
@@ -91,6 +94,7 @@ final class ToolAwareRepromptExecutor implements ChatExecutor {
         ChatResponse response = reprompt.response();
         if (!response.aiMessage().hasToolExecutionRequests()) {
             // a reprompt that the model answers without tools is bounded by the retries of the guardrails instead
+            answered(response, response.tokenUsage());
             return reprompt;
         }
         // the limit applies to every response of the invocation, and the model invoker only checks the responses of
@@ -117,6 +121,7 @@ final class ToolAwareRepromptExecutor implements ChatExecutor {
         }
         repromptToolExecutions.addAll(toolServiceResult.toolExecutions());
         repromptIntermediateResponses.addAll(toolServiceResult.intermediateResponses());
+        answered(toolServiceResult.finalResponse(), toolServiceResult.aggregateTokenUsage());
         if (toolServiceResult.immediateToolReturn()) {
             // There is no answer for the guardrails to validate, and reprompting again would run the tool again. The
             // invocation ends with the result of the tool, as it does when no guardrail reprompted.
@@ -124,7 +129,7 @@ final class ToolAwareRepromptExecutor implements ChatExecutor {
                     .intermediateResponses(intermediateResponses())
                     .finalResponse(toolServiceResult.finalResponse())
                     .toolExecutions(toolExecutions())
-                    .aggregateTokenUsage(invocationResult.aggregateTokenUsage())
+                    .aggregateTokenUsage(tokenUsage())
                     .immediateToolReturn(true)
                     .build());
         }
@@ -157,6 +162,33 @@ final class ToolAwareRepromptExecutor implements ChatExecutor {
         List<ChatResponse> intermediateResponses = new ArrayList<>(invocationResult.intermediateResponses());
         intermediateResponses.addAll(repromptIntermediateResponses);
         return intermediateResponses;
+    }
+
+    /**
+     * The token usage of the calls to the model that the invocation made, those of the reprompts included.
+     */
+    TokenUsage tokenUsage() {
+        return TokenUsage.sum(invocationResult.aggregateTokenUsage(), repromptTokenUsage);
+    }
+
+    /**
+     * The last response of the model, as the model gave it: the answer to the last reprompt, or the answer of the tool
+     * loop of the invocation when the guardrails did not reprompt. A guardrail that rewrites the answer changes what the
+     * method returns, not this response.
+     */
+    ChatResponse finalResponse() {
+        return lastResponse != null ? lastResponse : invocationResult.finalResponse();
+    }
+
+    /**
+     * Records how a reprompt was answered.
+     *
+     * @param response the last response of the model to the reprompt
+     * @param tokenUsage the token usage of all the calls to the model for the reprompt
+     */
+    private void answered(ChatResponse response, TokenUsage tokenUsage) {
+        lastResponse = response;
+        repromptTokenUsage = TokenUsage.sum(repromptTokenUsage, tokenUsage);
     }
 
     private void countRoundTrip() {

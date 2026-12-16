@@ -700,12 +700,6 @@ public class AiServiceMethodImplementationSupport {
 
         ChatResponse response = toolServiceResult.finalResponse();
 
-        // The last response the model produced, i.e. the first one without tool execution requests.
-        // Captured before the output guardrails run, because Result#finalResponse() is documented as the
-        // response returned by the ChatModel, which is what upstream's ToolServiceResult#finalResponse()
-        // holds as well.
-        ChatResponse finalModelResponse = response;
-
         // the tool loop handled a response for each round of tools and the final one, and on a resume the suspended one
         int roundTrips = toolServiceResult.intermediateResponses().size() + (resuming ? 2 : 1);
         // the model can answer a reprompt with tool execution requests, which the guardrails must not validate
@@ -771,14 +765,17 @@ public class AiServiceMethodImplementationSupport {
                     response,
                     TypeUtil.resultTypeParam((ParameterizedType) returnType));
             parsedResponse = ResponseAugmenterSupport.invoke(parsedResponse, continuedMethod, responseAugmenterParam);
+            // Result#finalResponse() is the response that the ChatModel returned, before a guardrail rewrote it, and
+            // the finish reason is taken from it
+            ChatResponse finalResponse = repromptExecutor.finalResponse();
             var result = Result.builder()
                     .content(parsedResponse)
-                    .tokenUsage(toolServiceResult.aggregateTokenUsage())
+                    .tokenUsage(repromptExecutor.tokenUsage())
                     .sources(augmentationResult == null ? null : augmentationResult.contents())
-                    .finishReason(response.finishReason())
+                    .finishReason(finalResponse.finishReason())
                     .toolExecutions(repromptExecutor.toolExecutions())
                     .intermediateResponses(repromptExecutor.intermediateResponses())
-                    .finalResponse(finalModelResponse)
+                    .finalResponse(finalResponse)
                     .build();
 
             context.eventListenerRegistrar.fireEvent(
