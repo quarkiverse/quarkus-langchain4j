@@ -7,7 +7,7 @@ public final class ChatRouteBuildItem extends MultiBuildItem {
     private final String routeName;
     protected String className;
     private final String methodName;
-    private final boolean defaultRoute;
+    private boolean defaultRoute;
     private final boolean streaming;
 
     public ChatRouteBuildItem(String routeName, String className, String methodName, boolean defaultRoute,
@@ -33,6 +33,10 @@ public final class ChatRouteBuildItem extends MultiBuildItem {
 
     public boolean isDefaultRoute() {
         return defaultRoute;
+    }
+
+    public void defaultRoute(boolean flag) {
+        defaultRoute = flag;
     }
 
     /**

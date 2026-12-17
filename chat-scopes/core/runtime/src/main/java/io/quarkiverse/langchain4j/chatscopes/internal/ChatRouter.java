@@ -63,6 +63,12 @@ public class ChatRouter {
             RequestScopedChatRouteContext delegate = ChatRouteRecorder.CONTAINER
                     .beanInstance(RequestScopedChatRouteContext.class);
             delegate.setDelegate(wrapper);
+            RequestScopedRequest request = ChatRouteRecorder.CONTAINER
+                    .beanInstance(RequestScopedRequest.class);
+            request.setDelegate(wrapper);
+            RequestScopedResponseChannel response = ChatRouteRecorder.CONTAINER
+                    .beanInstance(RequestScopedResponseChannel.class);
+            response.setDelegate(wrapper);
             log.debugf("Executing chat route: %s::%s", scope.getId(), scope.getRoute());
             executeCurrent(scope);
             log.debugv("Returning from router");
