@@ -48,6 +48,8 @@ import io.quarkiverse.langchain4j.chatscopes.internal.InvocationScopeInterceptor
 import io.quarkiverse.langchain4j.chatscopes.internal.InvocationScopeThreadContextProvider;
 import io.quarkiverse.langchain4j.chatscopes.internal.PerChatScopeInjectableContext;
 import io.quarkiverse.langchain4j.chatscopes.internal.RequestScopedChatRouteContext;
+import io.quarkiverse.langchain4j.chatscopes.internal.RequestScopedRequest;
+import io.quarkiverse.langchain4j.chatscopes.internal.RequestScopedResponseChannel;
 import io.quarkiverse.langchain4j.chatscopes.internal.SessionThreadContextProvider;
 import io.quarkiverse.langchain4j.chatscopes.internal.transformers.MarkdownToAnsiTransformer;
 import io.quarkiverse.langchain4j.chatscopes.internal.transformers.MarkdownToHtmlTransformer;
@@ -182,86 +184,110 @@ public class ChatScopeProcessor {
     public void collectChatRoutes(BuildProducer<ChatRouteBuildItem> chatRouteProducer,
             CombinedIndexBuildItem combinedIndexBuildItem,
             BuildProducer<ReflectiveClassBuildItem> reflectiveClass,
-            BuildProducer<AdditionalBeanBuildItem> additionalBeanProducer,
-            BuildProducer<UnremovableBeanBuildItem> unremovableBeanBuildItemBuildProducer) {
+            BuildProducer<AdditionalBeanBuildItem> additionalBeans,
+            BuildProducer<UnremovableBeanBuildItem> unremovableBeans) {
         IndexView index = combinedIndexBuildItem.getIndex();
+        Collection<AnnotationInstance> defaultRoutes = index.getAnnotations(DEFAULT_CHAT_ROUTE);
+        if (defaultRoutes.size() > 1) {
+            throw new RuntimeException("Can only have one @DefaultChatRoute in your application");
+        }
         Collection<AnnotationInstance> funqs = index.getAnnotations(CHAT_ROUTE);
         Set<String> beans = new HashSet<>();
-        boolean defaultRouteFound = false;
         log.debugf("Found %d chat routes", funqs.size());
+        ChatRouteBuildItem defaultRoute = null;
         for (AnnotationInstance funqMethod : funqs) {
             MethodInfo method = funqMethod.target().asMethod();
             ClassInfo declaringClass = method.declaringClass();
             String className = declaringClass.name().toString();
             String methodName = method.name();
-            if (Modifier.isAbstract(method.flags()) && !Modifier.isInterface(declaringClass.flags())) {
-                throw new RuntimeException(
-                        String.format("Method '%s' annotated with '@ChatRoute' declared in the class '%s' is abstract.",
-                                methodName, className));
-            }
-
-            if (Modifier.isAbstract(declaringClass.flags()) && !Modifier.isInterface(declaringClass.flags())) {
-                throw new RuntimeException(
-                        String.format(
-                                "@ChatRoute is not allowed within abstract classes. Method '%s' annotated with '@ChatRoute' is declared within the class '%s'.",
-                                methodName, className));
-            }
-
-            if (!Modifier.isPublic(method.flags())) {
-                throw new RuntimeException(
-                        String.format(
-                                "Method '%s' annotated with '@ChatRoute' declared in the class '%s' is not public.",
-                                methodName, className));
-            }
-            reflectiveClass.produce(ReflectiveClassBuildItem.builder(className).methods().build());
-            if (!Modifier.isInterface(declaringClass.flags())) {
-                beans.add(className);
-            } else if (!declaringClass.hasAnnotation(RegisterAiService.class)) {
-                ClassInfo beanClass = null;
-                for (ClassInfo classInfo : index.getAllKnownImplementations(declaringClass.name())) {
-                    if (Modifier.isAbstract(classInfo.flags())) {
-                        continue;
-                    }
-                    if (beanClass != null) {
-                        throw new RuntimeException(
-                                String.format(
-                                        "Multiple bean classes implementing interface &s that has a @ChatRoute. Only one bean class is allowed per interface.",
-                                        declaringClass.name().toString()));
-                    }
-                    beanClass = classInfo;
-
-                }
-                if (beanClass != null) {
-                    beans.add(beanClass.name().toString());
-                }
-            } else {
-                unremovableBeanBuildItemBuildProducer
-                        .produce(UnremovableBeanBuildItem.beanTypes(declaringClass.name()));
-            }
-
             String routeName = className + "::" + methodName;
             if (funqMethod.value() != null) {
                 routeName = funqMethod.value().asString();
             }
+            ChatRouteBuildItem buildItem = createRoute(reflectiveClass, unremovableBeans, method, declaringClass, beans, index,
+                    routeName);
 
-            boolean defaultRoute = method.hasAnnotation(DEFAULT_CHAT_ROUTE);
-            if (defaultRoute) {
-                if (defaultRouteFound) {
-                    throw new RuntimeException(
-                            String.format(
-                                    "Multiple default routes frames found. Only one @DefaultChatRoute is allowed per deployment.",
-                                    methodName, className));
-                }
-                defaultRouteFound = true;
+            if (buildItem.isDefaultRoute()) {
+                defaultRoute = buildItem;
             }
-            boolean streaming = method.returnType().name().equals(MULTI);
-            log.debugf("Create build item for chat route: %s::%s", className, methodName);
-            chatRouteProducer.produce(new ChatRouteBuildItem(routeName, className, methodName, defaultRoute, streaming));
+            chatRouteProducer.produce(buildItem);
+        }
+        if (defaultRoute == null) {
+            // allows for no @ChatRoute, but method has a @DefaultChatRoute defined on it.
+            if (defaultRoutes.size() > 0) {
+                MethodInfo method = defaultRoutes.iterator().next().target().asMethod();
+                ClassInfo declaringClass = method.declaringClass();
+                String className = declaringClass.name().toString();
+                String methodName = method.name();
+                String routeName = className + "::" + methodName;
+                ChatRouteBuildItem buildItem = createRoute(reflectiveClass, unremovableBeans, method, declaringClass, beans,
+                        index, routeName);
+                chatRouteProducer.produce(buildItem);
+            }
+        } else {
+            defaultRoute.defaultRoute(true);
         }
         if (!beans.isEmpty()) {
-            additionalBeanProducer.produce(AdditionalBeanBuildItem.builder().addBeanClasses(beans)
+            additionalBeans.produce(AdditionalBeanBuildItem.builder().addBeanClasses(beans)
                     .setDefaultScope(CHAT_SCOPED).setUnremovable().build());
         }
+    }
+
+    private static ChatRouteBuildItem createRoute(BuildProducer<ReflectiveClassBuildItem> reflectiveClass,
+            BuildProducer<UnremovableBeanBuildItem> unremovables, MethodInfo method, ClassInfo declaringClass,
+            Set<String> beans, IndexView index, String routeName) {
+        String className = declaringClass.name().toString();
+        String methodName = method.name();
+        if (Modifier.isAbstract(method.flags()) && !Modifier.isInterface(declaringClass.flags())) {
+            throw new RuntimeException(
+                    String.format("Method '%s' annotated with '@ChatRoute' declared in the class '%s' is abstract.",
+                            methodName, className));
+        }
+
+        if (Modifier.isAbstract(declaringClass.flags()) && !Modifier.isInterface(declaringClass.flags())) {
+            throw new RuntimeException(
+                    String.format(
+                            "@ChatRoute is not allowed within abstract classes. Method '%s' annotated with '@ChatRoute' is declared within the class '%s'.",
+                            methodName, className));
+        }
+
+        if (!Modifier.isPublic(method.flags())) {
+            throw new RuntimeException(
+                    String.format(
+                            "Method '%s' annotated with '@ChatRoute' declared in the class '%s' is not public.",
+                            methodName, className));
+        }
+        reflectiveClass.produce(ReflectiveClassBuildItem.builder(className).methods().build());
+        if (!Modifier.isInterface(declaringClass.flags())) {
+            beans.add(className);
+        } else if (!declaringClass.hasAnnotation(RegisterAiService.class)) {
+            ClassInfo beanClass = null;
+            for (ClassInfo classInfo : index.getAllKnownImplementations(declaringClass.name())) {
+                if (Modifier.isAbstract(classInfo.flags())) {
+                    continue;
+                }
+                if (beanClass != null) {
+                    throw new RuntimeException(
+                            String.format(
+                                    "Multiple bean classes implementing interface &s that has a @ChatRoute. Only one bean class is allowed per interface.",
+                                    declaringClass.name().toString()));
+                }
+                beanClass = classInfo;
+
+            }
+            if (beanClass != null) {
+                beans.add(beanClass.name().toString());
+            }
+        } else {
+            unremovables
+                    .produce(UnremovableBeanBuildItem.beanTypes(declaringClass.name()));
+        }
+
+        boolean defaultRoute = method.hasAnnotation(DEFAULT_CHAT_ROUTE);
+        boolean streaming = method.returnType().name().equals(MULTI);
+        log.debugf("Create build item for chat route: %s::%s", className, methodName);
+        ChatRouteBuildItem buildItem = new ChatRouteBuildItem(routeName, className, methodName, defaultRoute, streaming);
+        return buildItem;
     }
 
     @BuildStep
@@ -391,6 +417,7 @@ public class ChatScopeProcessor {
         producer.produce(
                 AdditionalBeanBuildItem.builder()
                         .addBeanClasses(InvocationScopeInterceptor.class, RequestScopedChatRouteContext.class,
+                                RequestScopedRequest.class, RequestScopedResponseChannel.class,
                                 MarkdownToAnsiTransformer.class, MarkdownToHtmlTransformer.class)
                         .setUnremovable()
                         .build());
