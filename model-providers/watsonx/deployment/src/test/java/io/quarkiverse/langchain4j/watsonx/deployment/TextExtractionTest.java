@@ -688,19 +688,15 @@ public class TextExtractionTest extends WatsonxMockTestBase {
     @Test
     void simulateTimeoutResponseTest() {
 
-        String outputFileName = FILE_NAME.replace(".pdf", ".md");
-
         TextExtractionRequest body = createDefaultRequest();
         expectedRequests.add(body);
 
         mock.raw().on("POST", URL_WATSONX_TEXT_EXTRACTION_START_API)
                 .reply(200, job(body, PROCESS_EXTRACTION_ID, "submitted"));
 
-        mock.raw().on("GET", URL_WATSONX_TEXT_EXTRACTION_RESULT_API.formatted(PROCESS_EXTRACTION_ID)).replies(
-                RawResponse.json(200, job(body, PROCESS_EXTRACTION_ID, "running")),
-                RawResponse.json(200, job(body, PROCESS_EXTRACTION_ID, "completed")));
-
-        mock.raw().on("GET", cosFile(outputFileName)).replies(cosFileContent("Hello"));
+        mock.raw().on("GET", URL_WATSONX_TEXT_EXTRACTION_RESULT_API.formatted(PROCESS_EXTRACTION_ID))
+                .delay(Duration.ofMillis(500))
+                .reply(200, job(body, PROCESS_EXTRACTION_ID, "running"));
 
         mock.raw().on("DELETE", URL_WATSONX_TEXT_EXTRACTION_RESULT_API.formatted(PROCESS_EXTRACTION_ID))
                 .replies(RawResponse.of(204, Map.of(), null));
