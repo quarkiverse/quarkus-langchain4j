@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/quarkiverse/quarkus-langchain4j/main/testing/evaluation/evaluation-samples.schema.json
 ---
 - name: "Smoke Test 1"
   parameters:
