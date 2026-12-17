@@ -27,10 +27,10 @@ import io.quarkus.arc.Arc;
 
 /**
  * The runtime of the class-based agents: the agents that are CDI beans, whose agentic method is {@code native} and
- * implemented at build time with a call to {@link #invoke}. For each class there is one LangChain4j agent object,
- * an instance of a generated subclass of the class created lazily by {@link #rootAgent}, that every bean instance of
- * the class delegates to; the helper methods of the agent are invoked by langchain4j-agentic on the bean itself,
- * through its client proxy.
+ * implemented at build time with a call to {@link #invoke}. Direct calls use one LangChain4j agent object per
+ * class, created lazily by {@link #rootAgent}. Each workflow gets a separate agent object for its sub-agent,
+ * so that its parent and inherited listeners belong to that workflow. The helper methods of the agent are invoked
+ * by langchain4j-agentic on the bean itself, through its client proxy.
  * <p>
  * When a workflow invokes a class-based agent as its sub-agent, the generated subclass routes the call through the
  * bean, so that the CDI interceptors bound to the agent method apply, and the bean delegates back to the agent
