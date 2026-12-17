@@ -62,6 +62,27 @@ image::ingestion.png[Ingestion pipeline, width=600]
 .RAG query-time augmentation pipeline
 image::quering.png[Query-time augmentation pipeline, width=600]
 
+== Embedding Store Connection Configuration
+
+Embedding stores do not all expose the same connection properties, because they connect in different ways:
+
+[cols="1,3"]
+|===
+|Connection style |Embedding stores
+
+|Own `host` and `port` properties
+|Milvus (defaults to `localhost:19530`) and Weaviate (defaults to `localhost:8080`)
+
+|URL-based
+|Chroma, configured with a `url` property
+
+|Managed service
+|Pinecone, configured with an API key and index name; it has no `host` or `port` property
+
+|Delegated to another Quarkus extension
+|Redis, Neo4j, PGVector, Oracle, Hibernate ORM, Infinispan and Qdrant; their connection properties live in the configuration of the respective Quarkus extension or datasource
+|===
+
 == What’s Next?
 
 This page introduces the fundamental concepts of RAG.
