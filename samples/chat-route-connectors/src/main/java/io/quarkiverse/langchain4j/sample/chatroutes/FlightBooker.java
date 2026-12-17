@@ -10,6 +10,7 @@ import io.quarkiverse.langchain4j.chatscopes.ChatRoute;
 import io.quarkiverse.langchain4j.chatscopes.ChatRouteContext.ResponseChannel;
 import io.quarkiverse.langchain4j.chatscopes.ChatScope;
 import io.quarkiverse.langchain4j.chatscopes.ChatScoped;
+import io.quarkiverse.langchain4j.chatscopes.ssh.PromptChange;
 import jakarta.inject.Inject;
 
 @ChatScoped
@@ -70,14 +71,17 @@ public class FlightBooker {
 
     @Tool(value = "Book the flight", returnBehavior = ReturnBehavior.IMMEDIATE)
     public void bookFlight() throws Exception {
-        ctx.objectMessage(reservation);
         ctx.message("I have collected everything I need.");
         ctx.message("I will now book the flight.");
         Thread.sleep(3000);
         ctx.message("Flight booked successfully");
+        ctx.objectMessage(reservation);
         travelAgent.addBooking(reservation);
 
         ChatScope.pop();
+
+        ctx.event(new PromptChange("Travel Agent"));
+
     }
 
 }

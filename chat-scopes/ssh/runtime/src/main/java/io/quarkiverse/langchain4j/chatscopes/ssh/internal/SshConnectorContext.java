@@ -121,11 +121,9 @@ class SshConnectorContext implements ConnectorContext {
                 return;
             }
             switch (eventType) {
-                case ChatRouteConstants.MESSAGE, ChatRouteConstants.CONSOLE -> out.line(data.toString());
+                case ChatRouteConstants.MESSAGE, ChatRouteConstants.THINKING, ChatRouteConstants.ERROR ->
+                    out.line(data.toString());
                 case ChatRouteConstants.STREAM -> out.chunk(data.toString());
-                case ChatRouteConstants.THINKING -> out.line(data.toString(), TerminalWriter.DIM);
-                case ChatRouteConstants.ERROR -> out.line(data.toString(), TerminalWriter.RED);
-                default -> out.line("[" + eventType + "] " + data, TerminalWriter.DIM);
             }
         }
 
