@@ -136,6 +136,12 @@ public class ToolProcessor {
 
     private static final Logger log = Logger.getLogger(ToolProcessor.class);
 
+    /**
+     * Same default description upstream {@code JsonSchemaElementUtils} gives a {@link java.util.UUID} parameter, so the
+     * model knows what shape of string to produce.
+     */
+    private static final String DEFAULT_UUID_DESCRIPTION = "String in a UUID format";
+
     private static final List<DotName> JAVA_TIME_NAMES = List.of(
             DotNames.INSTANT, DotNames.LOCAL_DATE, DotNames.LOCAL_DATE_TIME, DotNames.LOCAL_TIME,
             DotNames.OFFSET_DATE_TIME, DotNames.OFFSET_TIME, DotNames.YEAR, DotNames.YEAR_MONTH);
@@ -1115,6 +1121,13 @@ public class ToolProcessor {
             return JsonStringSchema.builder().description(description).build();
         }
 
+        if (DotNames.UUID.equals(typeName)) {
+            // a UUID is a string to the model, like upstream JsonSchemaElementUtils#isJsonString says
+            return JsonStringSchema.builder()
+                    .description(Optional.ofNullable(description).orElse(DEFAULT_UUID_DESCRIPTION))
+                    .build();
+        }
+
         if (DotNames.BOOLEAN.equals(typeName) || DotNames.PRIMITIVE_BOOLEAN.equals(typeName)) {
             return JsonBooleanSchema.builder().description(description).build();
         }
@@ -1292,12 +1305,26 @@ public class ToolProcessor {
         }
     }
 
+    /**
+     * Whether the type is an enum. Application enums are found in the index; an enum that is not indexed (a JDK enum
+     * such as {@code java.time.DayOfWeek}, or one from a dependency without a Jandex index) is loaded instead, so
+     * that it is still described to the LLM as an enum schema the way upstream's {@code Class#isEnum()} check does,
+     * rather than falling through to the complex-type branch as an empty object.
+     */
     private boolean isEnum(Type returnType, IndexView index) {
         if (returnType.kind() != Type.Kind.CLASS) {
             return false;
         }
         ClassInfo maybeEnum = index.getClassByName(returnType.name());
-        return maybeEnum != null && maybeEnum.isEnum();
+        if (maybeEnum != null) {
+            return maybeEnum.isEnum();
+        }
+        try {
+            return JandexUtil.load(returnType, Thread.currentThread().getContextClassLoader()).isEnum();
+        } catch (RuntimeException e) {
+            log.debugf(e, "Could not load type '%s' to check whether it is an enum", returnType.name());
+            return false;
+        }
     }
 
     private static String descriptionFrom(String[] description) {
