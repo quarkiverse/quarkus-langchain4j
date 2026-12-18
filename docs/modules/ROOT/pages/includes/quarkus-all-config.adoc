@@ -12857,6 +12857,29 @@ endif::add-copy-button-to-env-var[]
 |path
 |
 
+a| [[quarkus-langchain4j-chat-routes-ssh_quarkus-chatroutes-ssh-accept-any-key]] [.property-path]##link:#quarkus-langchain4j-chat-routes-ssh_quarkus-chatroutes-ssh-accept-any-key[`+++quarkus.chatroutes.ssh.accept-any-key+++`]##
+ifdef::add-copy-button-to-config-props[]
+config_property_copy_button:+++quarkus.chatroutes.ssh.accept-any-key+++[]
+endif::add-copy-button-to-config-props[]
+
+
+[.description]
+--
+Whether a client is let in with any public key, whatever user name it gives. The user name is the only identity the chat routes get, with no role, so anyone who can reach the port can log in as any user.
+
+Only meant for development and demos. When it is enabled, `quarkus.chatroutes.ssh.authorized-keys` is ignored.
+
+
+ifdef::add-copy-button-to-env-var[]
+Environment variable: env_var_with_copy_button:+++QUARKUS_CHATROUTES_SSH_ACCEPT_ANY_KEY+++[]
+endif::add-copy-button-to-env-var[]
+ifndef::add-copy-button-to-env-var[]
+Environment variable: `+++QUARKUS_CHATROUTES_SSH_ACCEPT_ANY_KEY+++`
+endif::add-copy-button-to-env-var[]
+--
+|boolean
+|`+++false+++`
+
 a| [[quarkus-langchain4j-chat-routes-ssh_quarkus-chatroutes-ssh-password-authentication]] [.property-path]##link:#quarkus-langchain4j-chat-routes-ssh_quarkus-chatroutes-ssh-password-authentication[`+++quarkus.chatroutes.ssh.password-authentication+++`]##
 ifdef::add-copy-button-to-config-props[]
 config_property_copy_button:+++quarkus.chatroutes.ssh.password-authentication+++[]
