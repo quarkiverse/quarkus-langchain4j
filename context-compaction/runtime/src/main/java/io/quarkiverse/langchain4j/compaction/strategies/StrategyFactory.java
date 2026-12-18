@@ -8,6 +8,7 @@ import jakarta.enterprise.inject.Instance;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 
+import dev.langchain4j.model.decision.DecisionModel;
 import dev.langchain4j.model.embedding.EmbeddingModel;
 import io.quarkiverse.langchain4j.compaction.CompactionException;
 import io.quarkiverse.langchain4j.compaction.CompactionStrategy;
@@ -29,15 +30,18 @@ public class StrategyFactory {
     private final ToolOutputArchive archive;
     private final CompactionModelsConfig models;
     private final Instance<EmbeddingModel> embeddingModels;
+    private final Instance<DecisionModel> decisionModels;
     private final Instance<CompactionStrategy> strategies;
 
     @Inject
     public StrategyFactory(Summarizer summarizer, ToolOutputArchive archive, CompactionModelsConfig models,
-            @Any Instance<EmbeddingModel> embeddingModels, @Any Instance<CompactionStrategy> strategies) {
+            @Any Instance<EmbeddingModel> embeddingModels, @Any Instance<DecisionModel> decisionModels,
+            @Any Instance<CompactionStrategy> strategies) {
         this.summarizer = summarizer;
         this.archive = archive;
         this.models = models;
         this.embeddingModels = embeddingModels;
+        this.decisionModels = decisionModels;
         this.strategies = strategies;
     }
 
@@ -58,6 +62,8 @@ public class StrategyFactory {
             case Strategies.RELEVANCE -> new RelevanceStrategy(profile,
                     RelevanceStrategy.select(models, embeddingModels));
             case Strategies.PIPELINE -> new PipelineStrategy(buildPipelineSteps(profile));
+            case Strategies.FACT_LEDGER -> new FactLedgerStrategy(profile, archive,
+                    DecisionRanking.require(id, models, decisionModels));
             default -> {
                 Instance<CompactionStrategy> selected = strategies.select(Identifier.Literal.of(id));
                 if (!selected.isResolvable()) {
