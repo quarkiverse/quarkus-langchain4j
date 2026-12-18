@@ -430,7 +430,7 @@
 
             $messageInput.attr('placeholder', "Travel Agent");
 
-            session = await defaultRoute.connect({
+            const session = await defaultRoute.connect({
                 messageHandler: addJsonMessage,
                 objectHandler: addJsonMessage,
                 thinkingHandler: console.log,
@@ -442,8 +442,8 @@
             });
 
             function promptChange(data) {
-                console.log("promptChange: " + data);
-                $messageInput.attr('placeholder', data);
+                console.log("promptChange: " + data.prompt);
+                $messageInput.attr('placeholder', data.prompt);
             }
                         // Add clear button to chat container
             const $clearButton = $('<button>', {
@@ -778,7 +778,6 @@
             // Clear chat history
             async function clearChat() {
                 try {
-                    chatContext = null;
                     // Keep only the initial greeting
                     while ($chatContainer.children().length > 1) {
                         $chatContainer.children().last().remove();

@@ -28,6 +28,9 @@ public class ReflectiveEventTransformerExecutor implements Function<Object, Chat
         Parameter parameter = method.getParameters()[0];
         String input = EventTypes.resolve(parameter);
         if (input == null) {
+            input = EventTypes.forClass(parameter.getType());
+        }
+        if (input == null) {
             input = ChatRouteConstants.MESSAGE;
         }
         this.inputEventType = input;
@@ -98,6 +101,6 @@ public class ReflectiveEventTransformerExecutor implements Function<Object, Chat
 
     @Override
     public String toString() {
-        return describe(beanClass, method);
+        return describe(beanClass, method) + " input: " + inputEventType + " output: " + outputEventType;
     }
 }

@@ -5,6 +5,8 @@ import java.util.List;
 import java.util.Stack;
 import java.util.function.Function;
 
+import org.jboss.logging.Logger;
+
 import io.quarkiverse.langchain4j.chatscopes.ChatRouteConstants;
 import io.quarkiverse.langchain4j.chatscopes.ChatRouteContext;
 import io.quarkiverse.langchain4j.chatscopes.spi.ConnectorContext;
@@ -13,6 +15,8 @@ import io.quarkiverse.langchain4j.chatscopes.spi.ConnectorContext;
  * SPI for chat route connectors
  */
 final public class ServerChatRouteContext implements ChatRouteContext {
+    static Logger log = Logger.getLogger(ServerChatRouteContext.class);
+
     protected final ConnectorContext delegate;
     protected final ServerResponseChannel wrapper = new ServerResponseChannel();
     /**
@@ -104,6 +108,7 @@ final public class ServerChatRouteContext implements ChatRouteContext {
 
         @Override
         public void event(String eventType, Object data) {
+            log.info("event: " + eventType + " data: " + data);
             Function<Object, ChatRouteEvent> transformer = null;
             if (!transformers.isEmpty()) {
                 for (EventTransformerRepository rep : transformers.peek()) {
@@ -114,11 +119,16 @@ final public class ServerChatRouteContext implements ChatRouteContext {
                 }
             }
             if (transformer != null) {
+                log.info("transforming event");
                 ChatRouteEvent event = transformer.apply(data);
                 if (event != null) {
+                    log.info("transformed event to: " + event.type());
                     delegate.response().event(event.type(), event.event());
+                } else {
+                    log.info("transformer ignored event");
                 }
             } else {
+                log.info("sending original event");
                 delegate.response().event(eventType, data);
             }
         }

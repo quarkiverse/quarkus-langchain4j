@@ -104,7 +104,7 @@ class SshShell {
         term.readline(plain, new Handler<String>() {
             @Override
             public void handle(String line) {
-                onLine(line);
+                onLine(ShellTtyConnection.restore(line));
             }
         });
     }

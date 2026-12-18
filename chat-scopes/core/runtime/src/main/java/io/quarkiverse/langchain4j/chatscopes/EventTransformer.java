@@ -17,7 +17,8 @@ import java.lang.annotation.Target;
  * of its class. This annotation can also be used as a meta-annotation.
  * <p>
  * The event type a transformer accepts is taken from an {@link EventType} annotation, direct or meta, on its
- * parameter, and defaults to {@link ChatRouteConstants#MESSAGE}. An event type annotation on the method only describes
+ * parameter. Without one, it is taken from an {@link EventType} annotation, direct or meta, on the declared parameter
+ * class, and defaults to {@link ChatRouteConstants#MESSAGE}. An event type annotation on the method only describes
  * the event type the transformer produces. Without one, the produced event type is taken from the declared return
  * class, and defaults to the event type the transformer accepts. For example:
  *

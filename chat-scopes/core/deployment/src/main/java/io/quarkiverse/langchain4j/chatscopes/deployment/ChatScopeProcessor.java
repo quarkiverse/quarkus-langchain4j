@@ -337,6 +337,10 @@ public class ChatScopeProcessor {
         }
         additionalBeanProducer.produce(AdditionalBeanBuildItem.builder().addBeanClasses(classes.keySet())
                 .setDefaultScope(SINGLETON).setUnremovable().build());
+
+        // defaults:
+        transformerProducer.produce(new EventTransformerBuildItem(MarkdownToAnsiTransformer.class.getName()));
+        transformerProducer.produce(new EventTransformerBuildItem(MarkdownToHtmlTransformer.class.getName()));
     }
 
     private static void validateEventTransformerClass(ClassInfo transformerClass, Map<DotName, String> metaAnnotations) {

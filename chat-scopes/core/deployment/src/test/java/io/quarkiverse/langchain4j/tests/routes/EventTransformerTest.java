@@ -36,7 +36,8 @@ public class EventTransformerTest {
             .setArchiveProducer(
                     () -> ShrinkWrap.create(JavaArchive.class).addClasses(HtmlTransformers.class,
                             ErrorTransformers.class, AnsiTransformer.class, AnsiTransformers.class, Alert.class,
-                            Customer.class, CustomerCard.class));
+                            Customer.class, CustomerCard.class, AlertTransformers.class, Banner.class,
+                            BannerEvent.class));
 
     @EventType("alert")
     public record Alert(String text) {
@@ -48,6 +49,31 @@ public class EventTransformerTest {
 
     @EventType("customer-card")
     public record CustomerCard(String html) {
+    }
+
+    @EventType("banner")
+    @Retention(RetentionPolicy.RUNTIME)
+    @Target({ ElementType.TYPE, ElementType.PARAMETER, ElementType.METHOD })
+    public @interface BannerEvent {
+    }
+
+    @BannerEvent
+    public record Banner(String text) {
+    }
+
+    /**
+     * The accepted event type comes from the parameter class: directly or through a meta-annotation.
+     */
+    @EventTransformer("alerts")
+    public static class AlertTransformers {
+
+        public String alertText(Alert alert) {
+            return "alert:" + alert.text();
+        }
+
+        public String bannerText(Banner banner) {
+            return "banner:" + banner.text();
+        }
     }
 
     /**
@@ -179,6 +205,16 @@ public class EventTransformerTest {
     public void testMethodLevelTransformerChangesEventType() {
         Assertions.assertEquals(List.of(new Sent("alert", new Alert("alert:boom"))),
                 send("html", ChatRouteConstants.ERROR, "boom"));
+    }
+
+    @Test
+    public void testInputEventTypeFromParameterClass() {
+        Assertions.assertEquals(List.of(new Sent("alert", "alert:hi")), send("alerts", "alert", new Alert("hi")));
+    }
+
+    @Test
+    public void testInputEventTypeFromParameterClassMetaAnnotation() {
+        Assertions.assertEquals(List.of(new Sent("banner", "banner:hi")), send("alerts", "banner", new Banner("hi")));
     }
 
     @Test
