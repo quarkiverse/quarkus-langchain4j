@@ -10,12 +10,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
+import org.jboss.logging.Logger;
+
 import io.quarkiverse.langchain4j.chatscopes.EventTransformer;
-import io.quarkus.logging.Log;
 import io.quarkus.runtime.annotations.Recorder;
 
 @Recorder
 public class EventTransformerRecorder {
+    static Logger log = Logger.getLogger(EventTransformerRecorder.class);
 
     /**
      * Event transformer repositories by group.
@@ -56,15 +58,24 @@ public class EventTransformerRecorder {
         return List.copyOf(active);
     }
 
+    static List<String> trim(List<String> groups) {
+        List<String> trimmed = new ArrayList<>();
+        for (String group : groups) {
+            trimmed.add(group.trim());
+        }
+        return trimmed;
+    }
+
     /**
      * Activates the event transformer groups, in order of precedence.
      */
     private void activateGroups(List<String> defaultGroups, Map<String, List<String>> connectorGroups) {
+        defaultGroups = trim(defaultGroups);
         activeRepositories = resolve(defaultGroups);
         Map<String, List<EventTransformerRepository>> byConnector = new HashMap<>();
         for (Map.Entry<String, List<String>> entry : connectorGroups.entrySet()) {
             // the groups of the connector first, then the default groups the connector does not list
-            List<String> groups = new ArrayList<>(entry.getValue());
+            List<String> groups = trim(entry.getValue());
             for (String group : defaultGroups) {
                 if (!groups.contains(group)) {
                     groups.add(group);
@@ -111,7 +122,7 @@ public class EventTransformerRecorder {
                         method);
                 EventTransformerRepository repository = repositories.computeIfAbsent(group,
                         k -> new EventTransformerRepository());
-                Log.info("event transformer(" + executor.inputEventType() + ": " + method.toGenericString());
+                log.info("Adding event transformer: " + executor);
                 repository.addEventTransformer(executor.inputEventType(), executor.inputClass(), executor);
             }
         }

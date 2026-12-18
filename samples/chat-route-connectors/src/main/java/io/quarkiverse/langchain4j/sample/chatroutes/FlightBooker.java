@@ -17,20 +17,6 @@ import jakarta.inject.Inject;
 public class FlightBooker {
     public static final String FLIGHT_RESERVATION = "flight-reservation";
 
-    @SystemMessage("""
-        You are a travel agent.  Chat with the customer to get the details for a flight reservation.
-        When finished, book the flight.
-
-        You will only need the following details:
-        - Departure date
-        - Return date
-        - Departure airport
-        - Arrival airport
-                """)
-    @ChatRoute(FLIGHT_RESERVATION)
-    @ToolBox(FlightBooker.class)
-    public native Result<String> flightBooker(@UserMessage String message);
-
     @Inject
     ResponseChannel ctx;
 

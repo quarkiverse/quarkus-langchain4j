@@ -57,6 +57,16 @@ public interface SshChatRoutesConfig {
     Optional<Path> authorizedKeys();
 
     /**
+     * Whether a client is let in with any public key, whatever user name it gives. The user name is the only identity
+     * the chat routes get, with no role, so anyone who can reach the port can log in as any user.
+     * <p>
+     * Only meant for development and demos. When it is enabled, {@code quarkus.chatroutes.ssh.authorized-keys} is
+     * ignored.
+     */
+    @WithDefault("false")
+    boolean acceptAnyKey();
+
+    /**
      * Whether users can log in with a user name and a password. The credentials are checked by the Quarkus Security
      * identity providers of the application, such as the one of {@code quarkus-elytron-security-properties-file}
      * or {@code quarkus-security-jpa}, and the resulting identity is the one chat routes run with.

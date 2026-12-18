@@ -428,9 +428,9 @@
             const $chatContainer = $('#chat-container');
             const $messageInput = $('#message-input');
 
-            placeholderStack = [ "Book your vacation..." ];
+            const placeholderStack = [ "Book your vacation..." ];
 
-            session = await defaultRoute.connect({
+            const session = await defaultRoute.connect({
                 messageHandler: addJsonMessage,
                 objectHandler: addJsonMessage,
                 thinkingHandler: console.log,

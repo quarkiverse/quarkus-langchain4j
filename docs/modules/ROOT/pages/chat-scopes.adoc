@@ -1078,7 +1078,8 @@ Their default scope is `@Singleton`, and they can inject other beans.
 A transformer handles the events of one event type whose data is an instance of its parameter class.
 
 * The event type it *accepts* comes from an `@EventType` annotation, or a built-in or custom event type annotation, on its parameter.
-Without one, it accepts `Message` events.
+Without one, it comes from the event type annotation on the declared parameter class.
+Without either, it accepts `Message` events.
 * The event type it *produces* comes from an event type annotation on the method.
 Without one, it comes from the declared return class.
 Without either, the event keeps the type it was sent with.
@@ -2077,6 +2078,9 @@ Users log in with a public key, a password, or both:
 * *Public keys*: `quarkus.chatroutes.ssh.authorized-keys` points to an OpenSSH `authorized_keys` file.  RSA, ECDSA
 and Ed25519 keys are supported.  The file is read again when it changes.  A client whose key is in the file is let
 in whatever user name it gives, so the user name of a public key login is not verified.
+* *Any public key*, for development and demos: `quarkus.chatroutes.ssh.accept-any-key=true` lets in every client that
+offers a public key, under whatever user name it gives, and `authorized-keys` is ignored.  Anyone who can reach the
+port can then log in as any user, so do not enable it in production.
 * *Passwords*: user names and passwords are checked by the
 link:https://quarkus.io/guides/security-overview[Quarkus Security] identity providers of the application, for
 instance the one of `quarkus-elytron-security-properties-file`, `quarkus-security-jpa` or LDAP.  Password
