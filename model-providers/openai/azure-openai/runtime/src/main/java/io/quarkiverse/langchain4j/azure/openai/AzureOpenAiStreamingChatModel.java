@@ -1,8 +1,10 @@
 package io.quarkiverse.langchain4j.azure.openai;
 
+import static dev.langchain4j.internal.InternalStreamingChatResponseHandlerUtils.onCompleteToolCall;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.Utils.isNullOrEmpty;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
+import static dev.langchain4j.model.openai.internal.ChatCompletionEventDispatcher.handle;
 import static dev.langchain4j.model.openai.internal.OpenAiUtils.toFunctions;
 import static dev.langchain4j.model.openai.internal.OpenAiUtils.toOpenAiMessages;
 import static dev.langchain4j.model.openai.internal.OpenAiUtils.toTools;
@@ -15,9 +17,11 @@ import java.time.Duration;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.Consumer;
 
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.internal.ToolCallBuilder;
 import dev.langchain4j.model.ModelProvider;
 import dev.langchain4j.model.StreamingResponseHandler;
 import dev.langchain4j.model.TokenCountEstimator;
@@ -29,10 +33,9 @@ import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
 import dev.langchain4j.model.openai.OpenAiChatRequestParameters;
 import dev.langchain4j.model.openai.OpenAiStreamingResponseBuilder;
 import dev.langchain4j.model.openai.internal.OpenAiClient;
-import dev.langchain4j.model.openai.internal.chat.ChatCompletionChoice;
+import dev.langchain4j.model.openai.internal.ParsedAndRawResponse;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionRequest;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionResponse;
-import dev.langchain4j.model.openai.internal.chat.Delta;
 import dev.langchain4j.model.openai.internal.chat.ResponseFormat;
 import dev.langchain4j.model.openai.internal.chat.ResponseFormatType;
 import io.quarkiverse.langchain4j.openai.common.QuarkusOpenAiClient;
@@ -211,35 +214,34 @@ public class AzureOpenAiStreamingChatModel implements StreamingChatModel {
 
         // tracks the id and model name reported by Azure, so they reach the listeners on the response metadata
         OpenAiStreamingResponseBuilder responseBuilder = new OpenAiStreamingResponseBuilder();
+        // accumulates the streamed tool call fragments, so that each tool call is reported through
+        // onPartialToolCall / onCompleteToolCall the way langchain4j's own OpenAI and Azure OpenAI models do
+        ToolCallBuilder toolCallBuilder = new ToolCallBuilder();
 
         client.chatCompletion(request)
-                .onPartialResponse(partialResponse -> {
-                    responseBuilder.append(partialResponse);
-                    handle(partialResponse, handler);
+                .onRawPartialResponse(new Consumer<ParsedAndRawResponse<ChatCompletionResponse>>() {
+                    @Override
+                    public void accept(ParsedAndRawResponse<ChatCompletionResponse> partialResponse) {
+                        responseBuilder.append(partialResponse);
+                        handle(partialResponse, toolCallBuilder, handler, false);
+                    }
                 })
-                .onComplete(() -> {
-                    handler.onCompleteResponse(responseBuilder.build());
+                .onComplete(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (toolCallBuilder.hasRequests()) {
+                            onCompleteToolCall(handler, toolCallBuilder.buildAndReset());
+                        }
+                        handler.onCompleteResponse(responseBuilder.build());
+                    }
                 })
-                .onError((error) -> {
-                    handler.onError(error);
+                .onError(new Consumer<Throwable>() {
+                    @Override
+                    public void accept(Throwable error) {
+                        handler.onError(error);
+                    }
                 })
                 .execute();
-    }
-
-    private static void handle(ChatCompletionResponse partialResponse,
-            StreamingChatResponseHandler handler) {
-        List<ChatCompletionChoice> choices = partialResponse.choices();
-        if (choices == null || choices.isEmpty()) {
-            return;
-        }
-        Delta delta = choices.get(0).delta();
-        if (delta == null) {
-            return;
-        }
-        String content = delta.content();
-        if (content != null) {
-            handler.onPartialResponse(content);
-        }
     }
 
     /**
