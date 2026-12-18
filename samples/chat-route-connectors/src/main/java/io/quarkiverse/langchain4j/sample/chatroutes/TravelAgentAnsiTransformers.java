@@ -12,6 +12,7 @@ public class TravelAgentAnsiTransformers {
 
     @MessageEvent
     public String booking(@ObjectMessageEvent FlightBooking booking) {
+        // markdown is easier than ansi codes!
         String markdown =
                 "# Flight Booking\n" +
                         "**Departs**: " + booking.departureDate + " from " + booking.departureAirport + "\n" +
