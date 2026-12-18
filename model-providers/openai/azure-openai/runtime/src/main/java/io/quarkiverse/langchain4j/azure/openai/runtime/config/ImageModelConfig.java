@@ -84,12 +84,11 @@ public interface ImageModelConfig {
     /**
      * The quality of the image that will be generated.
      * <p>
-     * {@code hd} creates images with finer details and greater consistency across the image.
-     * <p>
-     * This param is only supported for when the model is {@code dall-e-3}.
+     * {@code gpt-image-1} series deployments accept {@code low}, {@code medium}, {@code high} and {@code auto};
+     * {@code dall-e-3} deployments accept {@code standard} and {@code hd}. When it is not set, the request has no
+     * {@code quality} and the deployment uses its own default.
      */
-    @WithDefault("standard")
-    String quality();
+    Optional<String> quality();
 
     /**
      * The number of images to generate.
@@ -105,6 +104,30 @@ public interface ImageModelConfig {
      * A unique identifier representing your end-user, which can help OpenAI to monitor and detect abuse.
      */
     Optional<String> user();
+
+    /**
+     * The output format of the generated image: {@code png} (the service default) or {@code jpeg}.
+     * <p>
+     * Only supported by {@code gpt-image-1} series deployments, with {@code api-version} {@code 2025-04-01-preview} or
+     * later. Azure OpenAI doesn't support {@code webp}.
+     */
+    Optional<String> outputFormat();
+
+    /**
+     * The background of the generated image: {@code transparent}, {@code opaque} or {@code auto} (the service default).
+     * <p>
+     * Only supported by {@code gpt-image-1} series deployments, with {@code api-version} {@code 2025-04-01-preview} or
+     * later. A transparent background requires the {@code png} output format.
+     */
+    Optional<String> background();
+
+    /**
+     * The compression level of the generated image, from 0 to 100 (the service default is 100).
+     * <p>
+     * Only supported by {@code gpt-image-1} series deployments with the {@code jpeg} output format, with
+     * {@code api-version} {@code 2025-04-01-preview} or later.
+     */
+    Optional<Integer> outputCompression();
 
     /**
      * Whether image model requests should be logged
