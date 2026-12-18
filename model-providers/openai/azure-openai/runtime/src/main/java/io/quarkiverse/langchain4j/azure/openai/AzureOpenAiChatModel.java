@@ -140,6 +140,7 @@ public class AzureOpenAiChatModel implements ChatModel {
                         .build();
         this.defaultRequestParameters = OpenAiChatRequestParameters.builder()
                 .modelName(modelName)
+                .seed(seed)
                 .temperature(temperature)
                 .topP(topP)
                 .maxOutputTokens(maxTokens)
@@ -168,6 +169,12 @@ public class AzureOpenAiChatModel implements ChatModel {
         return defaultRequestParameters;
     }
 
+    private Integer seed(ChatRequestParameters parameters) {
+        return parameters instanceof OpenAiChatRequestParameters openAiParameters
+                ? getOrDefault(openAiParameters.seed(), seed)
+                : seed;
+    }
+
     @Override
     public ModelProvider provider() {
         return ModelProvider.AZURE_OPEN_AI;
@@ -182,7 +189,7 @@ public class AzureOpenAiChatModel implements ChatModel {
         ChatCompletionRequest.Builder requestBuilder = ChatCompletionRequest.builder()
                 .messages(toOpenAiMessages(messages))
                 .temperature(getOrDefault(parameters.temperature(), temperature))
-                .seed(seed)
+                .seed(seed(parameters))
                 .topP(getOrDefault(parameters.topP(), topP))
                 .maxTokens(getOrDefault(parameters.maxOutputTokens(), maxTokens))
                 .reasoningEffort(getReasoningEffort(parameters, reasoningEffort))
