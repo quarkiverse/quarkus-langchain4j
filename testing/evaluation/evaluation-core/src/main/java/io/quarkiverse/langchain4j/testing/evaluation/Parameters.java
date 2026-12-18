@@ -34,6 +34,13 @@ public class Parameters implements Iterable<Object> {
     private final List<Parameter> parameters = new CopyOnWriteArrayList<>();
 
     /**
+     * The parameters themselves, with their names, in order.
+     */
+    List<Parameter> list() {
+        return parameters;
+    }
+
+    /**
      * The number of parameters.
      */
     public int size() {
