@@ -2,6 +2,8 @@ package io.quarkiverse.langchain4j.chatscopes;
 
 import java.lang.reflect.Type;
 
+import io.quarkiverse.langchain4j.chatscopes.internal.EventTypes;
+
 /**
  * This interface is used on the server to represent a chat route invocation.
  */
@@ -37,7 +39,8 @@ public interface ChatRouteContext {
 
         /**
          * Send an event to the client. The event type will be determined by the data class.
-         * The data class must have a @EventType annotation so the event type can be determined.
+         * The data class must have a @EventType annotation, directly or through an annotation that is itself
+         * annotated with @EventType, so the event type can be determined.
          *
          * @param data
          */
@@ -45,9 +48,9 @@ public interface ChatRouteContext {
             if (data == null) {
                 throw new IllegalArgumentException("event argument cannot be null");
             }
-            EventType eventType = data.getClass().getAnnotation(EventType.class);
+            String eventType = EventTypes.forClass(data.getClass());
             if (eventType != null) {
-                event(eventType.value(), data);
+                event(eventType, data);
             } else {
                 throw new IllegalArgumentException("Unable to determine event type. " + data.getClass().getName()
                         + " does not have a @EventType annotation");

@@ -351,6 +351,24 @@ public class SshChatRouteTest {
     }
 
     @Test
+    public void quotesAndBackslashesDoNotContinueTheLine() throws Exception {
+        try (ClientSession session = keySession("bob")) {
+            try (Shell shell = new Shell(session)) {
+                shell.await("bot> ");
+
+                // an unclosed quote, or a backslash at the end, would make the readline wait for more on a > prompt
+                shell.type("I'd like a \"window seat\r");
+                shell.await("#1 bob@bob said: I'd like a \"window seat");
+                shell.await("\nbot> ");
+
+                shell.type("C:\\\r");
+                shell.await("#2 bob@bob said: C:\\");
+                shell.await("\nbot> ");
+            }
+        }
+    }
+
+    @Test
     public void shellKeepsTheConversation() throws Exception {
         try (ClientSession session = keySession("bob")) {
             try (Shell shell = new Shell(session)) {

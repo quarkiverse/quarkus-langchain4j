@@ -20,6 +20,7 @@ import io.quarkiverse.langchain4j.chatscopes.ChatRouteConstants;
 import io.quarkiverse.langchain4j.chatscopes.ChatRouteContext;
 import io.quarkiverse.langchain4j.chatscopes.LocalChatRoutes;
 import io.quarkiverse.langchain4j.chatscopes.SystemFailure;
+import io.quarkiverse.langchain4j.chatscopes.spi.ConnectorContext;
 import io.quarkus.arc.Arc;
 import io.quarkus.arc.InjectableContext.ContextState;
 import io.quarkus.arc.ManagedContext;
@@ -61,24 +62,29 @@ public class ChatRouteEventBus implements LocalChatRoutes {
         client.close();
     }
 
-    class ChatRouteContextImpl implements ServerChatRouteContext {
+    class EventBusConnectorContext implements ConnectorContext {
         public LocalChatRouteRequest localRequest;
         public ResponseImpl response;
         public RequestImpl request;
 
-        public ChatRouteContextImpl(LocalChatRouteRequest localRequest) {
+        public EventBusConnectorContext(LocalChatRouteRequest localRequest) {
             this.localRequest = localRequest;
             this.response = new ResponseImpl();
             this.request = new RequestImpl(localRequest);
         }
 
         @Override
-        public Request request() {
+        public String name() {
+            return "local";
+        }
+
+        @Override
+        public ChatRouteContext.Request request() {
             return request;
         }
 
         @Override
-        public ServerResponseChannel response() {
+        public ConnectorResponse response() {
             return response;
         }
 
@@ -94,15 +100,10 @@ public class ChatRouteEventBus implements LocalChatRoutes {
             }
         }
 
-        public class ResponseImpl implements ServerResponseChannel {
+        public class ResponseImpl implements ConnectorResponse {
             @Override
             public void event(String event, Object data) {
                 sendEvent(localRequest.chatId, event, data);
-            }
-
-            @Override
-            public void stream(String packet) {
-                event(ChatRouteConstants.STREAM, packet);
             }
 
             @Override
@@ -124,7 +125,7 @@ public class ChatRouteEventBus implements LocalChatRoutes {
     @ConsumeEvent("chat-route-request")
     @Blocking
     public void serverRequest(LocalChatRouteRequest request) {
-        ChatRouteContextImpl ctx = new ChatRouteContextImpl(request);
+        EventBusConnectorContext ctx = new EventBusConnectorContext(request);
         log.debugv("Received server request: {0} {1} {2}", request.chatId, request.scopeId, ctx.request().userMessage());
         SessionImpl session = sessions.get(request.chatId);
         if (session == null) {
