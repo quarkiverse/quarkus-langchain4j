@@ -12,6 +12,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
+import jakarta.enterprise.inject.Any;
 import jakarta.enterprise.inject.Instance;
 import jakarta.enterprise.util.TypeLiteral;
 
@@ -46,6 +47,7 @@ import io.quarkus.runtime.annotations.Recorder;
 import io.quarkus.runtime.annotations.RuntimeInit;
 import io.quarkus.runtime.annotations.StaticInit;
 import io.quarkus.runtime.configuration.ConfigurationException;
+import io.smallrye.common.annotation.Identifier;
 
 @Recorder
 public class AgenticRecorder {
@@ -105,14 +107,20 @@ public class AgenticRecorder {
      * other hooks bring the beans, the generated agent classes and the memory id of a scoped instance.
      */
     private static AgentConfigurator agentConfigurator(QuarkusAgenticContextConsumer contextConsumer,
-            Supplier<Object> defaultMemoryIdSupplier) {
-        return AgentConfigurator.builder()
+            Supplier<Object> defaultMemoryIdSupplier, SyntheticCreationalContext<?> cdiContext) {
+        var builder = AgentConfigurator.builder()
                 .configurator(contextConsumer)
-                .subAgentResolver(QuarkusSubAgentResolver.INSTANCE)
                 .agentInstanceFactory(AGENT_INSTANCE_FACTORY)
                 .defaultMemoryIdSupplier(defaultMemoryIdSupplier)
-                .helperObjectsResolver(HELPER_OBJECTS_RESOLVER)
-                .build();
+                .helperObjectsResolver(HELPER_OBJECTS_RESOLVER);
+        if (!leafAgentClassNames.contains(contextConsumer.aiAgentCreateInfo().agentClassName())) {
+            // Class-based workflow roots are cached for the application lifetime in AgentClassSupport.
+            var subAgents = (cdiContext != null)
+                    ? cdiContext.getInjectedReference(INTERNAL_AGENT_INSTANCE, Any.Literal.INSTANCE)
+                    : Arc.container().select(InternalAgent.class, Any.Literal.INSTANCE);
+            builder.subAgentResolver(new QuarkusSubAgentResolver(subAgents));
+        }
+        return builder.build();
     }
 
     private final RuntimeValue<AgenticRuntimeConfig> runtimeConfig;
@@ -315,7 +323,7 @@ public class AgenticRecorder {
                 } else {
                     ChatModel chatModel = info.chatModelInfo().resolve(cdiContext);
                     agent = AgenticServices.createAgenticSystem(agentClass, chatModel,
-                            agentConfigurator(contextConsumer, defaultMemoryIdSupplier));
+                            agentConfigurator(contextConsumer, defaultMemoryIdSupplier, cdiContext));
                 }
                 if (instanceMemoryId != null && agent instanceof AbstractQuarkusAgent quarkusAgent) {
                     quarkusAgent.setInstanceMemoryId(instanceMemoryId);
@@ -355,7 +363,7 @@ public class AgenticRecorder {
                         new QuarkusAgenticContextConsumer(toolProviders, listeners, agenticScopeStores, info,
                                 decisionModel,
                                 classBasedAgentsRuntimeConfig),
-                        defaultMemoryIdSupplier));
+                        defaultMemoryIdSupplier, null));
         return builder.build();
     }
 
@@ -384,7 +392,7 @@ public class AgenticRecorder {
                     agentConfigurator(
                             new QuarkusAgenticContextConsumer(toolProviders, listeners, agenticScopeStores, info,
                                     null, classBasedAgentsRuntimeConfig),
-                            defaultMemoryIdSupplier));
+                            defaultMemoryIdSupplier, null));
         }
         if (devModeRootAgentClassNames.contains(agentClass.getName()) && agent instanceof InternalAgent rootAgent) {
             registerDevModeMonitor(agentClass.getName(), rootAgent);
@@ -407,9 +415,7 @@ public class AgenticRecorder {
         }
     }
 
-    private static final class QuarkusSubAgentResolver implements Function<Class<?>, Object> {
-
-        private static final QuarkusSubAgentResolver INSTANCE = new QuarkusSubAgentResolver();
+    private record QuarkusSubAgentResolver(Instance<InternalAgent> subAgents) implements Function<Class<?>, Object> {
 
         @Override
         public Object apply(Class<?> subAgentClass) {
@@ -417,10 +423,10 @@ public class AgenticRecorder {
                 return null;
             }
 
-            // the LangChain4j agent object of a class-based leaf agent, shared with the bean of the class; a
-            // class-based workflow is built by langchain4j-agentic for each parent, like an interface workflow
+            // A leaf keeps its parent and inherited listeners. Give each workflow its own agent object.
+            // The class-based agent still routes calls through the CDI bean for interception.
             if (classBasedAgents.containsKey(subAgentClass.getName())) {
-                return leafAgentClassNames.contains(subAgentClass.getName()) ? AgentClassSupport.rootAgent(subAgentClass)
+                return leafAgentClassNames.contains(subAgentClass.getName()) ? createClassBasedAgent(subAgentClass)
                         : null;
             }
 
@@ -435,6 +441,10 @@ public class AgenticRecorder {
             }
 
             try {
+                var subAgent = subAgents.select(Identifier.Literal.of(subAgentClass.getName()));
+                if (subAgent.isResolvable()) {
+                    return subAgent.get();
+                }
                 return unwrapProxies(Arc.container().select(subAgentClass).orNull());
             } catch (Exception e) {
                 log.debugf(e,
@@ -461,6 +471,8 @@ public class AgenticRecorder {
         }
     }
 
+    private static final TypeLiteral<Instance<InternalAgent>> INTERNAL_AGENT_INSTANCE = new TypeLiteral<>() {
+    };
     private static final TypeLiteral<Instance<ToolProvider>> TOOL_PROVIDER_INSTANCE = new TypeLiteral<>() {
     };
     private static final TypeLiteral<Instance<AgentListener>> AGENT_LISTENER_INSTANCE = new TypeLiteral<>() {

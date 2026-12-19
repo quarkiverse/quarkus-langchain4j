@@ -25,6 +25,7 @@ import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 import jakarta.enterprise.context.Dependent;
+import jakarta.enterprise.inject.Any;
 import jakarta.enterprise.inject.Default;
 
 import org.jboss.jandex.AnnotationInstance;
@@ -120,6 +121,7 @@ import io.quarkus.gizmo.MethodCreator;
 import io.quarkus.gizmo.MethodDescriptor;
 import io.quarkus.gizmo.ResultHandle;
 import io.quarkus.gizmo.TryBlock;
+import io.smallrye.common.annotation.Identifier;
 
 public class AgenticProcessor {
 
@@ -153,6 +155,7 @@ public class AgenticProcessor {
         CDI_RESOLVABLE_METHOD_ANNOTATIONS = List.copyOf(annotations);
     }
 
+    private static final DotName INTERNAL_AGENT = DotName.createSimple(InternalAgent.class);
     private static final DotName INTERCEPTOR_BINDING = DotName.createSimple(jakarta.interceptor.InterceptorBinding.class);
     private static final DotName DEPENDENT = DotName.createSimple(Dependent.class);
 
@@ -827,9 +830,7 @@ public class AgenticProcessor {
             AgenticRecorder recorder) {
         Set<String> leafAgentClassNames = new HashSet<>();
         for (DetectedAiAgentBuildItem bi : detectedAgentBuildItems) {
-            boolean hasAgentAnnotation = bi.getAgenticMethods().stream()
-                    .anyMatch(m -> m.hasAnnotation(AgenticLangChain4jDotNames.AGENT));
-            if (hasAgentAnnotation) {
+            if (isLeafAgent(bi)) {
                 leafAgentClassNames.add(bi.getIface().name().toString());
             }
         }
@@ -1329,7 +1330,7 @@ public class AgenticProcessor {
     @BuildStep
     @Record(ExecutionTime.RUNTIME_INIT)
     void cdiSupport(List<DetectedAiAgentBuildItem> detectedAiAgentBuildItems, AgenticRecorder recorder,
-            AgentBeanClassesBuildItem agentBeans,
+            AgentBeanClassesBuildItem agentBeans, DetectedAiAgentAsMapBuildItem agentMethods,
             CustomScopeAnnotationsBuildItem customScopes,
             InterceptorResolverBuildItem interceptorResolverBuildItem,
             BeanDiscoveryFinishedBuildItem beanDiscovery,
@@ -1341,6 +1342,7 @@ public class AgenticProcessor {
 
         Set<DotName> interceptorBindings = interceptorResolverBuildItem.getInterceptorBindings();
         IndexView index = indexBuildItem.getIndex();
+        Set<DotName> subAgentTypes = collectSubAgentTypes(agentMethods);
         Set<String> requestedChatModelNames = new HashSet<>();
         Set<String> requestedDecisionModelNames = new HashSet<>();
         Map<String, AiAgentCreateInfo> classBasedAgents = new HashMap<>();
@@ -1399,32 +1401,12 @@ public class AgenticProcessor {
             }
 
             boolean hasInterceptorBindings = hasAnyInterceptorBindings(detectedAiAgentBuildItem, interceptorBindings, index);
-            String implClassName = implClassName(detectedAiAgentBuildItem);
-
-            SyntheticBeanBuildItem.ExtendedBeanConfigurator beanConfigurator;
-            if (hasInterceptorBindings) {
-                beanConfigurator = SyntheticBeanBuildItem
-                        .configure(DotName.createSimple(implClassName))
-                        .addType(ClassType.create(detectedAiAgentBuildItem.getIface().name()));
-            } else {
-                beanConfigurator = SyntheticBeanBuildItem
-                        .configure(detectedAiAgentBuildItem.getIface().name());
-            }
-            beanConfigurator
+            DotName agentType = detectedAiAgentBuildItem.getIface().name();
+            DotName implementation = hasInterceptorBindings ? DotName.createSimple(implClassName(detectedAiAgentBuildItem))
+                    : agentType;
+            var beanConfigurator = SyntheticBeanBuildItem.create(implementation)
                     .forceApplicationClass()
-                    .unremovable()
-                    .createWith(recorder
-                            .createAiAgent(
-                                    new AiAgentCreateInfo(agentClassName, chatModelInfo,
-                                            hasInterceptorBindings, hasMcpToolBox, decisionModelInfo, perInstanceScope)))
-                    .setRuntimeInit()
-                    .scope(scopeInfo(scope));
-            if (perInstanceScope) {
-                beanConfigurator.destroyer(AgentBeanDestroyer.class);
-            }
-            if (hasInterceptorBindings) {
-                beanConfigurator.injectInterceptionProxy();
-            }
+                    .unremovable();
             if (chatModelInfo instanceof AiAgentCreateInfo.ChatModelInfo.FromBeanWithName f) {
                 AnnotationInstance qualifier;
                 if (NamedConfigUtil.isDefault(f.name())) {
@@ -1450,6 +1432,39 @@ public class AgenticProcessor {
             beanConfigurator.addInjectionPoint(ParameterizedType.create(DotNames.CDI_INSTANCE,
                     new Type[] { ClassType.create(DotName.createSimple(AgenticScopeStore.class)) }, null));
 
+            if (!isLeafAgent(detectedAiAgentBuildItem)) {
+                // The workflow owns the dependent leaves obtained through this injection point.
+                beanConfigurator.addInjectionPoint(ParameterizedType.create(DotNames.CDI_INSTANCE,
+                        new Type[] { ClassType.create(INTERNAL_AGENT) }, null), AnnotationInstance.builder(Any.class).build());
+            } else if (subAgentTypes.contains(agentType)) {
+                // LangChain4j stores the parent and inherited listeners on the leaf. A workflow's copy uses
+                // the workflow's memory id, even if the directly injected agent has a scope of its own.
+                var subAgent = SyntheticBeanBuildItem.create(implementation)
+                        .read(beanConfigurator)
+                        .createWith(recorder.createAiAgent(new AiAgentCreateInfo(agentClassName, chatModelInfo,
+                                hasInterceptorBindings, hasMcpToolBox, decisionModelInfo, false)))
+                        .setRuntimeInit()
+                        .scope(BuiltinScope.DEPENDENT.getInfo())
+                        // Keep this bean out of lookups of the agent interface, including @Any.
+                        .addType(INTERNAL_AGENT)
+                        .addQualifier(AnnotationInstance.builder(Identifier.class).add("value", agentClassName).build());
+                if (hasInterceptorBindings) {
+                    subAgent.injectInterceptionProxy();
+                }
+                syntheticBeanProducer.produce(subAgent.done());
+            }
+
+            beanConfigurator.addType(agentType)
+                    .createWith(recorder.createAiAgent(new AiAgentCreateInfo(agentClassName, chatModelInfo,
+                            hasInterceptorBindings, hasMcpToolBox, decisionModelInfo, perInstanceScope)))
+                    .setRuntimeInit()
+                    .scope(scopeInfo(scope));
+            if (perInstanceScope) {
+                beanConfigurator.destroyer(AgentBeanDestroyer.class);
+            }
+            if (hasInterceptorBindings) {
+                beanConfigurator.addType(implementation).injectInterceptionProxy();
+            }
             syntheticBeanProducer.produce(beanConfigurator.done());
         }
 
@@ -1482,6 +1497,15 @@ public class AgenticProcessor {
                 agentBeans.getInstanceAgentBeans().stream().map(DotName::toString).collect(Collectors.toSet()),
                 perInstanceScopeClassNames);
         recorder.registerExecutorProvider();
+    }
+
+    private static boolean isLeafAgent(DetectedAiAgentBuildItem agent) {
+        for (MethodInfo method : agent.getAgenticMethods()) {
+            if (method.hasAnnotation(AgenticLangChain4jDotNames.AGENT)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -2806,6 +2830,23 @@ public class AgenticProcessor {
             DetectedAiAgentAsMapBuildItem detectedAiAgentAsMapBuildItem) {
         IndexView index = indexBuildItem.getIndex();
 
+        for (DotName subAgent : collectSubAgentTypes(detectedAiAgentAsMapBuildItem)) {
+            ClassInfo subAgentClass = index.getClassByName(subAgent);
+            if (subAgentClass == null) {
+                continue;
+            }
+            // like langchain4j-agentic, look for the handler on the type, its superclasses and their interfaces
+            for (ClassInfo type : ValidationUtil.typeHierarchy(subAgentClass, index)) {
+                for (AnnotationInstance errorHandler : type.annotations(AgenticLangChain4jDotNames.ERROR_HANDLER)) {
+                    log.warn(
+                            "The @ErrorHandler method '%s' of agent '%s' is not invoked when the agent runs as a sub-agent: the handler of the root agent handles the failures of the whole agentic system"
+                                    .formatted(errorHandler.target().asMethod().name(), subAgent));
+                }
+            }
+        }
+    }
+
+    private static Set<DotName> collectSubAgentTypes(DetectedAiAgentAsMapBuildItem detectedAiAgentAsMapBuildItem) {
         Set<DotName> subAgents = new HashSet<>();
         for (List<MethodInfo> agenticMethods : detectedAiAgentAsMapBuildItem.getIfaceToAgentMethodsMap().values()) {
             for (MethodInfo agenticMethod : agenticMethods) {
@@ -2820,21 +2861,7 @@ public class AgenticProcessor {
                 }
             }
         }
-
-        for (DotName subAgent : subAgents) {
-            ClassInfo subAgentClass = index.getClassByName(subAgent);
-            if (subAgentClass == null) {
-                continue;
-            }
-            // like langchain4j-agentic, look for the handler on the type, its superclasses and their interfaces
-            for (ClassInfo type : ValidationUtil.typeHierarchy(subAgentClass, index)) {
-                for (AnnotationInstance errorHandler : type.annotations(AgenticLangChain4jDotNames.ERROR_HANDLER)) {
-                    log.warn(
-                            "The @ErrorHandler method '%s' of agent '%s' is not invoked when the agent runs as a sub-agent: the handler of the root agent handles the failures of the whole agentic system"
-                                    .formatted(errorHandler.target().asMethod().name(), subAgent));
-                }
-            }
-        }
+        return subAgents;
     }
 
     private static boolean hasDescription(MethodInfo agentMethod) {

@@ -244,6 +244,12 @@ The other `native` methods of an AI agent class, declared by the class or inheri
 An agent class can implement `MonitoredAgent`: it declares `agentMonitor()` as a `native` method, which the extension implements like the agentic one.
 A workflow class can implement `AgenticScopeAccess` in the same way, declaring its methods `native`.
 
+A workflow can be both a sub-agent and a CDI bean you invoke directly.
+For example, if a monitored mailbox delegates to an extraction workflow, the mailbox monitor records the extraction and its sub-agents when you call the mailbox.
+Calling the extraction workflow directly leaves the mailbox history unchanged.
+Each workflow has its own leaf agents so that inherited listeners stay within that workflow.
+When you inject an agent directly, its declared CDI scope applies. The default is `@ApplicationScoped`.
+
 === Bean Rules
 
 * A scope annotation is optional: without one, the class is an `@ApplicationScoped` bean. Any normal scope is accepted, like `@RequestScoped` or a custom scope, and so is `@Singleton`, which behaves like `@ApplicationScoped`. `@Dependent` is rejected, because the helper methods are invoked on the bean instance of the current context.
@@ -298,6 +304,10 @@ A `@MemoryId` parameter keeps its explicit meaning.
 
 The same applies to an agent interface annotated with a scope.
 The `@ApplicationScoped` agents, the default, keep an ephemeral `AgenticScope` per invocation unless a `@MemoryId` is given, and so do the `@Singleton` ones: their single instance is shared by every caller too, so it has no `AgenticScope` of its own.
+
+When both a workflow and a leaf agent are interfaces, the workflow owns its copy of the leaf.
+For example, at the end of a request, CDI destroys a `@RequestScoped` workflow, its leaf copies and their dependent beans.
+This also applies when the leaf you inject directly is `@ApplicationScoped`.
 
 [NOTE]
 ====

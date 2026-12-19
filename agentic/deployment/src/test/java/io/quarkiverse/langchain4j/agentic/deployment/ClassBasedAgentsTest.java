@@ -424,7 +424,7 @@ public class ClassBasedAgentsTest {
     void nestedClassBasedWorkflows() {
         assertThat(greetingSequence.greet("Mario")).isEqualTo("Hello Mario");
         assertThat(shoutingSequence.shout("Mario")).isEqualTo("HELLO MARIO!");
-        // the sub-agent is the LangChain4j agent object of the class, shared with its bean
+        // the nested workflow has the type of the class listed as a sub-agent
         AgentInstance root = (AgentInstance) AgentClassSupport.rootAgent(ShoutingSequence.class);
         assertThat(root.subagents()).hasSize(1);
         assertThat(root.subagents().get(0).type()).isEqualTo(GreetingSequence.class);
