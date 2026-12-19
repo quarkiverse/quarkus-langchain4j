@@ -19,12 +19,23 @@ public record ToolMethodCreateInfo(String methodName,
         ToolOutputGuardrailsLiteral outputGuardrails,
         boolean requiresApproval,
         String declaringClassName,
-        List<String> parameterTypeNames) {
+        List<String> parameterTypeNames,
+        Compensation compensation) {
 
     public enum ExecutionModel {
         BLOCKING,
         NON_BLOCKING,
         VIRTUAL_THREAD
+    }
+
+    /**
+     * The compensating action of a tool, the method annotated with {@code @CompensateFor} naming the tool.
+     *
+     * @param invokerClassName the generated invoker of the method
+     * @param takesToolExecution whether the method takes the {@code ToolExecution} to compensate, instead of the
+     *        arguments the tool was executed with
+     */
+    public record Compensation(String invokerClassName, boolean takesToolExecution) {
     }
 
     /**
