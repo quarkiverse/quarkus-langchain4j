@@ -68,10 +68,36 @@ The rules of the class form are:
 * Interceptor bindings on the class, on the native methods and on the concrete methods apply, since the bean is invoked through its client proxy.
 * The scope is the one declared on the class, `@RequestScoped` by default, with the same effect on the chat memory as for an interface, see xref:messages-and-memory.adoc[Messages and Memory].
 * The `@RegisterAiService` attributes, `@ToolBox`, `@MemoryId`, streaming return types, guardrails, and the static `@SeedMemory`, `@OnThinking` and tool error handler methods work as on an interface.
-* Tools declared on the service class itself, as `@Tool` methods, are not supported yet: a `@Tool` method on the class fails the build. Declare the tools on a separate bean listed in the `tools` attribute, or in a `@ToolBox`.
+* The class can declare tools itself, as `@Tool` methods, see <<ai-service-class-tools>>.
 * A `@Produces` or `@Disposes` member on the class fails the build: the bean is the generated subclass, which inherits the injected fields, the lifecycle callbacks and the observer methods of the class, but never its producers and disposers. Declare them on another bean.
 
 Because the bean is the generated subclass, the class itself must be injected, never instantiated: calling a native method on an instance created with `new` throws an `IllegalStateException`.
+
+[[ai-service-class-tools]]
+=== Tools Declared on the Class
+
+An AI service class can declare its own tools as `@Tool` methods, next to its AI methods:
+
+[source,java]
+----
+@RegisterAiService
+public class MyChat {
+
+    @SystemMessage("You are a calculator. You can do basic addition. Use tools to do the calculation.")
+    public native String chat(@UserMessage String message);
+
+    @Tool("add 2 numbers")
+    public int add(int x, int y) {
+        return x + y;
+    }
+}
+----
+
+The class is then a tool box of its own AI methods:
+
+* Every AI method of the service can call the tools of the class, including the `@Tool` methods declared by a superclass.
+* These tools are added to the other tools of the method: the classes of its `@ToolBox` when it declares one, the `tools` attribute of `@RegisterAiService` otherwise. Tool names must be unique across all of them.
+* The tools run on the bean of the service, so they can use its injected fields. With a `@Dependent` scope, the tools run on an instance of their own instead of the one the AI method was called on: use a normal scope, such as the default `@RequestScoped`, or `@Singleton` when the tools rely on the state of the instance.
 
 === The Interface Form
 

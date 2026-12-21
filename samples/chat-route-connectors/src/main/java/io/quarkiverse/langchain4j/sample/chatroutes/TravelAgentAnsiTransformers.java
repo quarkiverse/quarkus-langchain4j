@@ -10,14 +10,17 @@ import org.jboss.logging.Logger;
 @EventTransformer("travel-agent-ansi")
 public class TravelAgentAnsiTransformers {
 
+    static String notSet(String val) {
+        return val == null ? "_not set_" : val;
+    }
     @MessageEvent
     public String booking(@ObjectMessageEvent FlightBooking booking) {
         // markdown is easier than ansi codes!
         String markdown =
                 "# Flight Booking\n" +
-                        "**Departs**: " + booking.departureDate + " from " + booking.departureAirport + "\n" +
-                        "**Destination**: " + booking.arrivalAirport + "\n" +
-                        "**Returns**: " + booking.returnDate + "\n";
+                        "* **Departure**: Date " + notSet(booking.departureDate) + " from airport " + notSet(booking.departureAirport) + "\n" +
+                        "* **Destination**: " + notSet(booking.arrivalAirport) + "\n" +
+                        "* **Returns**: Date " +  notSet(booking.returnDate) + "\n";
         return MarkdownToAnsiTransformer.convert(markdown);
     }
     // Bold Green escape sequence

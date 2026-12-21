@@ -21,8 +21,25 @@ import java.util.List;
 
 
 @ChatScoped
+@RegisterAiService
 public class TravelAgent {
     static Logger log = Logger.getLogger(TravelAgent.class);
+
+    @SystemMessage("""
+            You are a travel agent that can book flight reservations and view previous bookings.
+
+            If the user wants to create a flight reservation or book a flight, use the "flightReservation" tool.
+            The user can also view previous flight bookings.
+
+            # Examples
+            User: Book a flight
+            Action: Call the "flightReservation" tool
+
+            User: I want to book a flight to Tokyo.
+            Action: Call the "flightReservation" tool
+            """)
+    @DefaultChatRoute
+    public native Result<String> travelAgent(@UserMessage String message);
 
     List<FlightBooking> bookings = new ArrayList<>();
 
@@ -40,7 +57,7 @@ public class TravelAgent {
         // The push call here set's this up, creating a child nested chat scope and setting the route to the flight prompt.
         ChatScope.push(FlightBooker.FLIGHT_RESERVATION);
 
-        response.event(new PromptChange("Flight Booking"));
+        response.event(new PromptChange("Flight"));
 
         // This will execute the flight reservation prompt with the same user message.
         // Why do we do this?  The user message might have additional information to create the reservation
