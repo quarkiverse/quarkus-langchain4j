@@ -24,6 +24,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.ServiceLoader;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
@@ -116,7 +117,6 @@ import dev.langchain4j.service.tool.ToolServiceResult;
 import dev.langchain4j.service.tool.policy.ToolApprovalMarker;
 import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyUtils;
-import dev.langchain4j.spi.ServiceHelper;
 import io.quarkiverse.langchain4j.AudioUrl;
 import io.quarkiverse.langchain4j.ImageUrl;
 import io.quarkiverse.langchain4j.PdfUrl;
@@ -161,19 +161,29 @@ public class AiServiceMethodImplementationSupport {
                                                                                                        // be improved
 
     static {
-        var defaultMemoryIdProviders = ServiceHelper.loadFactories(
-                DefaultMemoryIdProvider.class);
-        if (defaultMemoryIdProviders.isEmpty()) {
-            DEFAULT_MEMORY_ID_PROVIDERS = Collections.emptyList();
-        } else {
-            DEFAULT_MEMORY_ID_PROVIDERS = new ArrayList<>(defaultMemoryIdProviders);
-            DEFAULT_MEMORY_ID_PROVIDERS.sort(new Comparator<>() {
-                @Override
-                public int compare(DefaultMemoryIdProvider o1, DefaultMemoryIdProvider o2) {
-                    return Integer.compare(o1.priority(), o2.priority());
-                }
-            });
+        DEFAULT_MEMORY_ID_PROVIDERS = loadDefaultMemoryIdProviders(
+                Thread.currentThread().getContextClassLoader());
+    }
+
+    // DefaultMemoryIdProvider is a use-all SPI: every implementation is kept and
+    // tried in priority order, so load it with ServiceLoader directly.
+    // ServiceHelper.loadFactories assumes a single implementation and logs a
+    // misleading "using X and ignoring [Y]" warning when several are present.
+    static List<DefaultMemoryIdProvider> loadDefaultMemoryIdProviders(ClassLoader classLoader) {
+        List<DefaultMemoryIdProvider> providers = new ArrayList<>();
+        for (DefaultMemoryIdProvider provider : ServiceLoader.load(DefaultMemoryIdProvider.class, classLoader)) {
+            providers.add(provider);
         }
+        if (providers.isEmpty()) {
+            return Collections.emptyList();
+        }
+        providers.sort(new Comparator<>() {
+            @Override
+            public int compare(DefaultMemoryIdProvider o1, DefaultMemoryIdProvider o2) {
+                return Integer.compare(o1.priority(), o2.priority());
+            }
+        });
+        return providers;
     }
 
     /**
