@@ -17,6 +17,9 @@ import io.termd.core.util.Vector;
  * <li>It always tells a usable terminal size. Some clients report a terminal 0 columns wide, as {@code ssh -tt} does
  * when its input is not a terminal, and the termd readline fails on it.</li>
  * <li>It writes prompts colored with ANSI escape sequences, which the termd readline cannot handle.</li>
+ * <li>It hides quotes and backslashes from the termd readline, which parses its input as a shell does: a line with an
+ * unclosed {@code '} or {@code "}, or ending with {@code \}, is not accepted on Enter but continued on a {@code >}
+ * prompt. They are typed as lookalikes, which {@link #restore(String)} turns back into the original characters.</li>
  * <li>It reports Ctrl-C typed at the prompt. The termd readline turns the interrupt events off while it reads a
  * line, and handles Ctrl-C itself by clearing the line.</li>
  * </ul>
@@ -26,6 +29,12 @@ class ShellTtyConnection implements TtyConnection {
     static final Vector DEFAULT_SIZE = new Vector(80, 24);
 
     private static final int CTRL_C = 3;
+
+    /**
+     * The characters the termd readline interprets, and the lookalikes typed in their place.
+     */
+    private static final int[] HIDDEN = { '\'', '"', '\\' };
+    private static final int[] LOOKALIKES = { 0x02BC, 0x02BA, 0x29F5 };
 
     private final TtyConnection delegate;
     private Runnable interruptHandler;
@@ -125,9 +134,50 @@ class ShellTtyConnection implements TtyConnection {
                     interrupt.run();
                     return;
                 }
-                handler.accept(codePoints);
+                handler.accept(hide(codePoints));
             }
         });
+    }
+
+    /**
+     * Replaces the characters the termd readline interprets with their lookalikes.
+     */
+    static int[] hide(int[] codePoints) {
+        int[] result = codePoints;
+        for (int i = 0; i < codePoints.length; i++) {
+            for (int j = 0; j < HIDDEN.length; j++) {
+                if (codePoints[i] == HIDDEN[j]) {
+                    if (result == codePoints) {
+                        result = codePoints.clone();
+                    }
+                    result[i] = LOOKALIKES[j];
+                }
+            }
+        }
+        return result;
+    }
+
+    /**
+     * Turns the lookalikes of a line read by the termd readline back into the characters the user typed.
+     */
+    static String restore(String line) {
+        if (line == null) {
+            return null;
+        }
+        StringBuilder result = new StringBuilder(line.length());
+        int i = 0;
+        while (i < line.length()) {
+            int cp = line.codePointAt(i);
+            for (int j = 0; j < LOOKALIKES.length; j++) {
+                if (cp == LOOKALIKES[j]) {
+                    cp = HIDDEN[j];
+                    break;
+                }
+            }
+            result.appendCodePoint(cp);
+            i += Character.charCount(cp);
+        }
+        return result.toString();
     }
 
     private static boolean contains(int[] codePoints, int codePoint) {

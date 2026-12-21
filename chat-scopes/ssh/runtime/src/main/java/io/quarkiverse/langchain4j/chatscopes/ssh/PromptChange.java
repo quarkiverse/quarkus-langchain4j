@@ -22,4 +22,8 @@ public record PromptChange(String prompt) {
      * The event type.
      */
     public static final String TYPE = "PromptChange";
+
+    public String toString() {
+        return prompt;
+    }
 }

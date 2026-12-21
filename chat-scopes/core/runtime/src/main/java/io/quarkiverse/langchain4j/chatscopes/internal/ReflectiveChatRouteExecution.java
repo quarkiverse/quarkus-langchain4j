@@ -14,7 +14,6 @@ import dev.langchain4j.service.Result;
 import dev.langchain4j.service.UserMessage;
 import dev.langchain4j.service.tool.ToolExecution;
 import io.quarkiverse.langchain4j.chatscopes.ChatRouteContext;
-import io.quarkiverse.langchain4j.chatscopes.EventType;
 import io.quarkus.arc.Arc;
 import io.quarkus.arc.runtime.BeanContainer;
 import io.smallrye.mutiny.Multi;
@@ -71,7 +70,7 @@ public class ReflectiveChatRouteExecution implements ChatRouteExecution {
             }
             isMulti = true;
         } else {
-            mapper = resolveResultMapper(method.getAnnotation(EventType.class), method.getGenericReturnType(),
+            mapper = resolveResultMapper(EventTypes.resolve(method), method.getGenericReturnType(),
                     method.getReturnType());
         }
     }
@@ -85,7 +84,7 @@ public class ReflectiveChatRouteExecution implements ChatRouteExecution {
         return null;
     }
 
-    private EventResolver resolveResultMapper(EventType eventType, Type type, Class<?> clazz) {
+    private EventResolver resolveResultMapper(String eventType, Type type, Class<?> clazz) {
         if (clazz.equals(Result.class)) {
             if (type != null && type instanceof ParameterizedType) {
                 ParameterizedType parameterizedType = (ParameterizedType) type;
@@ -125,9 +124,14 @@ public class ReflectiveChatRouteExecution implements ChatRouteExecution {
                 }
             };
         }
-        EventType eventTypeAnnotation = eventType != null ? eventType : clazz.getAnnotation(EventType.class);
-        if (eventTypeAnnotation != null) {
-            return (context, obj) -> context.response().event(eventTypeAnnotation.value(), obj);
+        String resolvedEventType = eventType != null ? eventType : EventTypes.forClass(clazz);
+        if (resolvedEventType != null) {
+            return new EventResolver() {
+                @Override
+                public void resolve(ChatRouteContext context, Object value) {
+                    context.response().event(resolvedEventType, value);
+                }
+            };
         }
 
         if (clazz.equals(String.class)) {

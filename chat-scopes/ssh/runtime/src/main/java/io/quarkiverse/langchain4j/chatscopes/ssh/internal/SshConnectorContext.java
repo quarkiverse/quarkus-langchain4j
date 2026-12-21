@@ -5,7 +5,7 @@ import java.lang.reflect.Type;
 import io.quarkiverse.langchain4j.chatscopes.ChatRouteConstants;
 import io.quarkiverse.langchain4j.chatscopes.ChatRouteContext;
 import io.quarkiverse.langchain4j.chatscopes.ChatScope;
-import io.quarkiverse.langchain4j.chatscopes.internal.ServerChatRouteContext;
+import io.quarkiverse.langchain4j.chatscopes.spi.ConnectorContext;
 import io.quarkiverse.langchain4j.chatscopes.ssh.PromptChange;
 import io.quarkiverse.langchain4j.chatscopes.ssh.SshSession;
 
@@ -13,10 +13,10 @@ import io.quarkiverse.langchain4j.chatscopes.ssh.SshSession;
  * One chat route invocation for one line typed by the user. What the route sends is written to the terminal as it
  * comes.
  */
-class SshChatRouteContext implements ServerChatRouteContext {
+class SshConnectorContext implements ConnectorContext {
 
     private final RequestImpl request;
-    private final ResponseImpl response = new ResponseImpl();
+    private final SshConnectorResponse response = new SshConnectorResponse();
     private final TerminalWriter out;
     private String scopeId;
     private String topScopeId;
@@ -25,18 +25,23 @@ class SshChatRouteContext implements ServerChatRouteContext {
     private boolean promptChanged;
     private String prompt;
 
-    SshChatRouteContext(SshSession session, String userMessage, TerminalWriter out) {
+    SshConnectorContext(SshSession session, String userMessage, TerminalWriter out) {
         this.request = new RequestImpl(session, userMessage);
         this.out = out;
     }
 
     @Override
-    public Request request() {
+    public String name() {
+        return "ssh";
+    }
+
+    @Override
+    public ChatRouteContext.Request request() {
         return request;
     }
 
     @Override
-    public ServerResponseChannel response() {
+    public ConnectorResponse response() {
         return response;
     }
 
@@ -103,7 +108,7 @@ class SshChatRouteContext implements ServerChatRouteContext {
         }
     }
 
-    class ResponseImpl implements ServerResponseChannel {
+    class SshConnectorResponse implements ConnectorResponse {
         @Override
         public void event(String eventType, Object data) {
             if (PromptChange.TYPE.equals(eventType)) {
@@ -116,11 +121,9 @@ class SshChatRouteContext implements ServerChatRouteContext {
                 return;
             }
             switch (eventType) {
-                case ChatRouteConstants.MESSAGE, ChatRouteConstants.CONSOLE -> out.line(data.toString());
+                case ChatRouteConstants.MESSAGE, ChatRouteConstants.THINKING, ChatRouteConstants.ERROR ->
+                    out.line(data.toString());
                 case ChatRouteConstants.STREAM -> out.chunk(data.toString());
-                case ChatRouteConstants.THINKING -> out.line(data.toString(), TerminalWriter.DIM);
-                case ChatRouteConstants.ERROR -> out.line(data.toString(), TerminalWriter.RED);
-                default -> out.line("[" + eventType + "] " + data, TerminalWriter.DIM);
             }
         }
 
@@ -131,7 +134,7 @@ class SshChatRouteContext implements ServerChatRouteContext {
                 scope = scope.parent();
             }
             topScopeId = scope.getId();
-            SshChatRouteContext.this.scopeId = scopeId;
+            SshConnectorContext.this.scopeId = scopeId;
             out.endLine();
         }
 

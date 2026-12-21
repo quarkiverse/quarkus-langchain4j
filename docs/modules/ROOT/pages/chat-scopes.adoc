@@ -755,7 +755,7 @@ public interface RagBot {
 Events are defined as a string type name and data.  Chat routes defines some convenience built-in event types:
 
 * `Message` - Regular string responses from the server.
-* `ObjectMessage` - Arbitrary POJOs sent back to the client (in Websocket case, they are marshalled as JSON)
+* `Object` - Arbitrary POJOs sent back to the client (in Websocket case, they are marshalled as JSON)
 * `Thinking` - LLM thinking message, or messages you might want to send to the client while processing is happening
 * `Console` - Useful for browser apps that want to output to the browser console
 * `Error` - Application errors
@@ -795,9 +795,97 @@ public class MyRoutes {
     public String chatOne() {...}
 
     @ChatRoute("customer-chat")
-    public customer chatCustomer() {...}
+    public Customer chatCustomer() {...}
 }
 ----
+
+The event type is taken from the `@ChatRoute` method first.
+If the method has none, it is taken from the class of the returned value.
+The same applies to the `Result.content` and tool execution results of a `dev.langchain4j.service.Result`.
+
+==== Defining your own event type annotations
+
+`@EventType` is also a meta-annotation.
+Annotate your own annotation with `@EventType`, and any `@ChatRoute` method or class annotated with it uses that event type.
+This is how the built-in annotations are defined, and it lets you give your own event types a name in code instead of repeating a string:
+
+[source,java]
+----
+@EventType("alert")
+@Retention(RetentionPolicy.RUNTIME)
+@Target({ ElementType.METHOD, ElementType.TYPE })
+public @interface AlertEvent {
+}
+
+@AlertEvent
+public record Alert(String text) {}
+
+@ChatScoped
+public class MyRoutes {
+    @AlertEvent
+    @ChatRoute("warn")
+    public String warn() {
+        return "Your session expires in 5 minutes"; // sent as an alert event
+    }
+
+    @ChatRoute("alert")
+    public Alert alert() {
+        return new Alert("Disk almost full"); // sent as an alert event
+    }
+}
+----
+
+Your annotation needs runtime retention.
+
+==== Built-in event type annotations
+
+For the built-in event types, you don't need to spell out the type name with `@EventType`.
+Use one of the built-in annotations instead:
+
+[cols="1,1,2"]
+|===
+|Annotation |Event type |Same as
+
+|`@MessageEvent`
+|`Message`
+|`ResponseChannel.message(String)`
+
+|`@ObjectMessageEvent`
+|`Object`
+|`ResponseChannel.objectMessage(Object)`
+
+|`@ErrorEvent`
+|`Error`
+|`ResponseChannel.error(String)`
+
+|`@ThinkingEvent`
+|`Thinking`
+|`ResponseChannel.thinking(String)`
+|===
+
+Like `@EventType`, they go on a `@ChatRoute` method or on a class:
+
+[source,java]
+----
+@ErrorEvent
+public record Failure(String reason) {}
+
+@ChatScoped
+public class MyRoutes {
+    @ErrorEvent
+    @ChatRoute("validate")
+    public String validate() {
+        return "The order number is missing"; // sent as an Error event, not a Message
+    }
+
+    @ChatRoute("check")
+    public Failure check() {
+        return new Failure("Out of stock"); // sent as an Error event
+    }
+}
+----
+
+The type names are also available as constants in `ChatRouteConstants`.
 
 === Sending events from service back to client
 
@@ -843,7 +931,8 @@ public interface ChatRouteContext {
 
         /**
          * Send an event to the client.  The event type will be determined by the data class.
-         * The data class must have a @EventType annotation so the event type can be determined.
+         * The data class must have a @EventType annotation, directly or through an annotation that is itself
+         * annotated with @EventType, so the event type can be determined.
          *
          * @param data
          */
@@ -851,9 +940,9 @@ public interface ChatRouteContext {
             if (data == null) {
                 throw new IllegalArgumentException("event argument cannot be null");
             }
-            EventType eventType = data.getClass().getAnnotation(EventType.class);
+            String eventType = EventTypes.forClass(data.getClass());
             if (eventType != null) {
-                event(eventType.value(), data);
+                event(eventType, data);
             } else {
                 throw new IllegalArgumentException("Unable to determine event type. " + data.getClass().getName()
                         + " does not have a @EventType annotation");
@@ -925,6 +1014,137 @@ public class MyToolbox {
    }
 }
 ----
+
+=== Event transformers
+
+Event transformers rewrite the events a chat route sends before they reach the client.
+A transformer is a method that takes the data of one event and returns the data to send instead.
+It can change the data, change the event type, or drop the event.
+A typical use is rendering the markdown an LLM produces into whatever the client displays: HTML for a browser, ANSI escape sequences for a terminal.
+
+Transformers keep chat routes independent of the client.
+The route returns markdown, and the transformers configured for each connector decide how it is rendered.
+
+==== Writing transformers
+
+Annotate a class with `@EventTransformer` and every public instance method that takes one parameter and returns a value is a transformer:
+
+[source,java]
+----
+@EventTransformer("html")
+public class HtmlTransformers {
+
+    // Message events: markdown to HTML
+    public String toHtml(String markdown) {
+        return render(markdown);
+    }
+
+    // Error events, sent as alert events instead
+    @AlertEvent
+    public Alert toAlert(@ErrorEvent String error) {
+        return new Alert(error);
+    }
+
+    // Thinking events are dropped
+    public String dropThinking(@ThinkingEvent String thinking) {
+        return null;
+    }
+}
+----
+
+You can also annotate single methods of a class instead of the class itself.
+An annotation on a method overrides the group of its class.
+
+The value of `@EventTransformer` names the *group* the transformers belong to.
+Groups are switched on by configuration, see <<event-transformer-groups>>.
+Without a value, transformers belong to the `_global` group, `EventTransformer.GLOBAL`, which is on by default.
+
+`@EventTransformer` is also a meta-annotation, like `@EventType`:
+
+[source,java]
+----
+@EventTransformer("html")
+@Retention(RetentionPolicy.RUNTIME)
+@Target({ ElementType.METHOD, ElementType.TYPE })
+public @interface HtmlTransformer {
+}
+----
+
+Transformer classes are CDI beans.
+Their default scope is `@Singleton`, and they can inject other beans.
+
+==== Which events a transformer handles
+
+A transformer handles the events of one event type whose data is an instance of its parameter class.
+
+* The event type it *accepts* comes from an `@EventType` annotation, or a built-in or custom event type annotation, on its parameter.
+Without one, it comes from the event type annotation on the declared parameter class.
+Without either, it accepts `Message` events.
+* The event type it *produces* comes from an event type annotation on the method.
+Without one, it comes from the declared return class.
+Without either, the event keeps the type it was sent with.
+* The parameter class is matched against the class of the event data, then against its superclasses.
+A `String` parameter handles `String` data, an `Object` parameter handles any data.
+* Returning `null` drops the event: nothing is sent to the client.
+
+An event type annotation on a transformer method only describes what the transformer produces, never what it accepts.
+
+Only one transformer applies to an event, and its result is sent as is: it is not transformed again.
+Streamed tokens are sent as `Stream` events, so a transformer that accepts `@EventType(ChatRouteConstants.STREAM)` sees each token separately.
+
+If a transformer throws an exception, the chat request fails.
+
+The build fails if a transformer method is not a public instance method, does not take exactly one parameter, or returns `void`, or if `@EventTransformer` is placed on an interface or an abstract class.
+The application fails to start if a group has two transformers for the same event type and parameter class.
+
+[#event-transformer-groups]
+==== Choosing the groups
+
+`quarkus.chatroutes.transformers` lists the groups applied to every chat route.
+It defaults to `_global`:
+
+[source,properties]
+----
+quarkus.chatroutes.transformers=html
+----
+
+`quarkus.chatroutes.transformers.<connector>` lists groups for one connector, by connector name: `websocket`, `ssh`, `email`, or `local` for the local client.
+They are applied in addition to the groups of `quarkus.chatroutes.transformers`, and take precedence over them:
+
+[source,properties]
+----
+quarkus.chatroutes.transformers=_global
+quarkus.chatroutes.transformers.websocket=markdown-to-html
+quarkus.chatroutes.transformers.ssh=markdown-to-ansi
+----
+
+When more than one group transforms the same event, the group listed first wins, and the groups of the connector come before the default groups.
+A group that declares no transformer is ignored.
+
+Both properties are fixed at build time.
+
+==== Built-in transformers
+
+The extension ships two groups that render markdown.
+They handle `Message`, `Thinking` and `Error` events, and are off until you list them.
+
+[cols="1,3"]
+|===
+|Group |What it does
+
+|`markdown-to-html`
+|Renders markdown as HTML.
+
+|`markdown-to-ansi`
+|Renders markdown as text decorated with ANSI escape sequences, for terminals.
+`Message` events get colored headings, bold and italic text, colored code and indented code blocks.
+`Thinking` events are faint and italic, with lighter colors and no bold.
+`Error` events are red.
+|===
+
+==== Configuration reference
+
+include::includes/quarkus-langchain4j-chat-scopes.adoc[leveloffset=+1,opts=optional]
 
 === Changing Current Chat Route
 
@@ -1858,6 +2078,9 @@ Users log in with a public key, a password, or both:
 * *Public keys*: `quarkus.chatroutes.ssh.authorized-keys` points to an OpenSSH `authorized_keys` file.  RSA, ECDSA
 and Ed25519 keys are supported.  The file is read again when it changes.  A client whose key is in the file is let
 in whatever user name it gives, so the user name of a public key login is not verified.
+* *Any public key*, for development and demos: `quarkus.chatroutes.ssh.accept-any-key=true` lets in every client that
+offers a public key, under whatever user name it gives, and `authorized-keys` is ignored.  Anyone who can reach the
+port can then log in as any user, so do not enable it in production.
 * *Passwords*: user names and passwords are checked by the
 link:https://quarkus.io/guides/security-overview[Quarkus Security] identity providers of the application, for
 instance the one of `quarkus-elytron-security-properties-file`, `quarkus-security-jpa` or LDAP.  Password

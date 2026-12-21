@@ -15,6 +15,7 @@ import jakarta.inject.Inject;
 import org.apache.sshd.core.CoreModuleProperties;
 import org.apache.sshd.netty.NettyIoServiceFactoryFactory;
 import org.apache.sshd.server.SshServer;
+import org.apache.sshd.server.auth.pubkey.AcceptAllPublickeyAuthenticator;
 import org.apache.sshd.server.channel.ChannelSession;
 import org.apache.sshd.server.command.Command;
 import org.apache.sshd.server.command.CommandFactory;
@@ -83,10 +84,18 @@ public class SshChatRouteServer {
             return;
         }
         boolean passwords = config.passwordAuthentication() && hasPasswordIdentityProvider();
-        if (config.authorizedKeys().isEmpty() && !passwords) {
+        if (config.authorizedKeys().isEmpty() && !config.acceptAnyKey() && !passwords) {
             throw new ConfigurationException("Set quarkus.chatroutes.ssh.authorized-keys, or add a Quarkus Security "
                     + "identity provider for user names and passwords, to let users log in to the chat routes SSH "
                     + "server. Or set quarkus.chatroutes.ssh.enabled to false.");
+        }
+        if (config.acceptAnyKey()) {
+            log.warn("quarkus.chatroutes.ssh.accept-any-key is enabled: the chat routes SSH server lets in any client "
+                    + "with a public key, under whatever user name it gives. Do not use it in production.");
+            if (config.authorizedKeys().isPresent()) {
+                log.warnf("quarkus.chatroutes.ssh.authorized-keys (%s) is ignored because "
+                        + "quarkus.chatroutes.ssh.accept-any-key is enabled", config.authorizedKeys().get());
+            }
         }
         keymap = Helper.defaultKeymap();
         ClassLoader classLoader = Thread.currentThread().getContextClassLoader();
@@ -108,9 +117,14 @@ public class SshChatRouteServer {
         }
 
         sshd.setPasswordAuthenticator(passwords ? SshAuthentication.password(identityProviderManager) : null);
-        sshd.setPublickeyAuthenticator(config.authorizedKeys().isPresent()
-                ? SshAuthentication.publicKey(new AuthorizedKeysAuthenticator(config.authorizedKeys().get()))
-                : null);
+        if (config.acceptAnyKey()) {
+            sshd.setPublickeyAuthenticator(SshAuthentication.publicKey(AcceptAllPublickeyAuthenticator.INSTANCE));
+        } else if (config.authorizedKeys().isPresent()) {
+            sshd.setPublickeyAuthenticator(
+                    SshAuthentication.publicKey(new AuthorizedKeysAuthenticator(config.authorizedKeys().get())));
+        } else {
+            sshd.setPublickeyAuthenticator(null);
+        }
         sshd.setKeyboardInteractiveAuthenticator(null);
         sshd.setGSSAuthenticator(null);
         sshd.setHostBasedAuthenticator(null);

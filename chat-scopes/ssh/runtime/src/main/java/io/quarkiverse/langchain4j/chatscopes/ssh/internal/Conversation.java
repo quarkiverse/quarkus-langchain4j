@@ -15,7 +15,7 @@ class Conversation {
      */
     String topScopeId;
 
-    void update(SshChatRouteContext ctx) {
+    void update(SshConnectorContext ctx) {
         if (ctx.newConversation() != null) {
             scopeId = ctx.newConversation();
             topScopeId = ctx.newConversation();

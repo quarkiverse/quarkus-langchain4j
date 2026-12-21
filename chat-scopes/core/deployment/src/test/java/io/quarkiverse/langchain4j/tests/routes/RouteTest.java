@@ -1,5 +1,9 @@
 package io.quarkiverse.langchain4j.tests.routes;
 
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.annotation.Target;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -28,11 +32,13 @@ import io.quarkiverse.langchain4j.chatscopes.ChatRouteContext;
 import io.quarkiverse.langchain4j.chatscopes.ChatScope;
 import io.quarkiverse.langchain4j.chatscopes.ChatScoped;
 import io.quarkiverse.langchain4j.chatscopes.DefaultChatRoute;
+import io.quarkiverse.langchain4j.chatscopes.ErrorEvent;
 import io.quarkiverse.langchain4j.chatscopes.EventType;
 import io.quarkiverse.langchain4j.chatscopes.HandledApplicationException;
 import io.quarkiverse.langchain4j.chatscopes.LocalChatRoutes;
 import io.quarkiverse.langchain4j.chatscopes.RouteNotFound;
 import io.quarkiverse.langchain4j.chatscopes.SystemFailure;
+import io.quarkiverse.langchain4j.chatscopes.ThinkingEvent;
 import io.quarkiverse.langchain4j.chatscopes.testutil.MockResult;
 import io.quarkus.test.QuarkusExtensionTest;
 import io.smallrye.mutiny.Multi;
@@ -46,7 +52,9 @@ public class RouteTest {
             .setArchiveProducer(
                     () -> ShrinkWrap.create(JavaArchive.class).addClasses(
                             SimpleRoute.class,
-                            MyChatService.class, Customer.class, MockResult.class, ScopedCounterBean.class,
+                            MyChatService.class, Customer.class, CrashEvent.class, CrashFailure.class, Thought.class,
+                            MockResult.class,
+                            ScopedCounterBean.class,
                             SessionCounterBean.class));
 
     @ApplicationScoped
@@ -126,6 +134,22 @@ public class RouteTest {
 
     }
 
+    @EventType("alert")
+    @Retention(RetentionPolicy.RUNTIME)
+    @Target({ ElementType.METHOD, ElementType.TYPE })
+    public @interface CrashEvent {
+    }
+
+    @CrashEvent
+    public record CrashFailure(String reason) {
+
+    }
+
+    @ThinkingEvent
+    public record Thought(String text) {
+
+    }
+
     @ApplicationScoped
     public static class MyChatService {
         @Inject
@@ -199,6 +223,33 @@ public class RouteTest {
         @EventType("my-event-type")
         public String eventType() {
             return "event-type";
+        }
+
+        @ChatRoute("meta-event-type")
+        @CrashEvent
+        public String metaEventType() {
+            return "meta-event-type";
+        }
+
+        @ChatRoute("meta-event-type-on-class")
+        public CrashFailure metaEventTypeOnClass() {
+            return new CrashFailure("boom");
+        }
+
+        @ChatRoute("meta-event-type-response")
+        public void metaEventTypeResponse() {
+            context.response().event(new CrashFailure("bang"));
+        }
+
+        @ChatRoute("builtin-error")
+        @ErrorEvent
+        public String builtinError() {
+            return "builtin-error";
+        }
+
+        @ChatRoute("builtin-thinking-on-class")
+        public Thought builtinThinkingOnClass() {
+            return new Thought("hmm");
         }
 
         @ChatRoute("customer")
@@ -387,6 +438,32 @@ public class RouteTest {
         Customer customer = (Customer) messages.get(0);
         Assertions.assertEquals("John Doe", customer.name());
         Assertions.assertEquals("john.doe@example.com", customer.email());
+    }
+
+    @Test
+    public void testMetaEventType() {
+        Map<String, List<Object>> result = chatOnce("meta-event-type", "Hello, world!");
+        Assertions.assertEquals(1, result.size());
+        Assertions.assertEquals(List.of("meta-event-type"), result.get("alert"));
+
+        result = chatOnce("meta-event-type-on-class", "Hello, world!");
+        Assertions.assertEquals(1, result.size());
+        Assertions.assertEquals(List.of(new CrashFailure("boom")), result.get("alert"));
+
+        result = chatOnce("meta-event-type-response", "Hello, world!");
+        Assertions.assertEquals(1, result.size());
+        Assertions.assertEquals(List.of(new CrashFailure("bang")), result.get("alert"));
+    }
+
+    @Test
+    public void testBuiltinEventTypeAnnotations() {
+        Map<String, List<Object>> result = chatOnce("builtin-error", "Hello, world!");
+        Assertions.assertEquals(1, result.size());
+        Assertions.assertEquals(List.of("builtin-error"), result.get(ChatRouteConstants.ERROR));
+
+        result = chatOnce("builtin-thinking-on-class", "Hello, world!");
+        Assertions.assertEquals(1, result.size());
+        Assertions.assertEquals(List.of(new Thought("hmm")), result.get(ChatRouteConstants.THINKING));
     }
 
     // @Test
