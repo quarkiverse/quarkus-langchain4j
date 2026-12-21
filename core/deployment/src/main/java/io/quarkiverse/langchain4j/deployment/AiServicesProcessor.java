@@ -317,9 +317,10 @@ public class AiServicesProcessor {
 
     @BuildStep
     public void validateToolsPerAiService(BuildProducer<ValidationPhaseBuildItem.ValidationErrorBuildItem> validation,
-            CombinedIndexBuildItem indexBuildItem) {
+            CombinedIndexBuildItem indexBuildItem, List<ClassBasedAiServiceBuildItem> classBasedAiServiceItems) {
         // Validate that from a given @RegisterAiServices class, the tool names are unique across all tools and tool boxes.
         IndexView index = indexBuildItem.getIndex();
+        Set<DotName> agentClassBasedAiServices = classBasedNames(classBasedAiServiceItems);
         Collection<AnnotationInstance> instances = index.getAnnotations(LangChain4jDotNames.REGISTER_AI_SERVICES);
         for (AnnotationInstance instance : instances) {
             if (instance.target().kind() != AnnotationTarget.Kind.CLASS) {
@@ -329,8 +330,13 @@ public class AiServicesProcessor {
             List<ClassInfo> tools = new ArrayList<>();
             Set<String> visited = new HashSet<>();
             Set<String> toolNames = new HashSet<>();
-            // Check @RegisterAiServices.tools
-            for (ClassInfo toolClass : tools(instance, index)) {
+            // Check @RegisterAiServices.tools + the tools declared on an AI service class
+            List<ClassInfo> serviceTools = new ArrayList<>(tools(instance, index));
+            if (isClassFormAiService(declarativeAiServiceClassInfo, agentClassBasedAiServices)
+                    && declaresTools(declarativeAiServiceClassInfo, index)) {
+                serviceTools.add(declarativeAiServiceClassInfo);
+            }
+            for (ClassInfo toolClass : serviceTools) {
                 if (visited.contains(toolClass.name().toString())) {
                     continue;
                 }
@@ -821,9 +827,10 @@ public class AiServicesProcessor {
     /**
      * Validates the class form of an AI service: a concrete, non-final class with a non-private no-arg constructor,
      * which the generated subclass calls, declaring at least one {@code native} instance method, neither private,
-     * static nor final, which the subclass implements. Tools declared on the class are not supported yet, and
-     * producers, disposers and injected constructors are rejected: the bean is the generated subclass, which does not
-     * inherit the former and calls the no-arg constructor only.
+     * static nor final, which the subclass implements. Producers, disposers and injected constructors are rejected: the
+     * bean is the generated subclass, which does not inherit the former and calls the no-arg constructor only. Tools
+     * declared on the class are allowed: the class is then a tool box of its own AI service methods, see
+     * {@link #declaresTools(ClassInfo, IndexView)}.
      */
     private static void validateClassFormAiService(ClassInfo serviceClass, IndexView index) {
         String name = serviceClass.name().toString();
@@ -869,14 +876,6 @@ public class AiServicesProcessor {
                     nativeMethods.add(method);
                 }
             }
-            for (AnnotationInstance tool : type.annotations(DotNames.TOOL)) {
-                if (tool.target().kind() == AnnotationTarget.Kind.METHOD) {
-                    throw new IllegalConfigurationException(("Class '%s' annotated with @RegisterAiService declares the "
-                            + "method '%s' annotated with @Tool, but tools declared on an AI service class are not "
-                            + "supported yet: declare them on a separate bean listed in the 'tools' attribute of "
-                            + "@RegisterAiService").formatted(name, tool.target().asMethod().name()));
-                }
-            }
         }
         if (nativeMethods.isEmpty()) {
             throw new IllegalConfigurationException(("Class '%s' annotated with @RegisterAiService declares no 'native' "
@@ -913,6 +912,22 @@ public class AiServicesProcessor {
             current = superName == null || DotNames.OBJECT.equals(superName) ? null : index.getClassByName(superName);
         }
         return hierarchy;
+    }
+
+    /**
+     * Whether the class or one of its superclasses declares a method annotated with {@code @Tool}. The tools of an AI
+     * service class are added to the tools of each of its AI service methods, and run on the bean of the service, the
+     * generated subclass of the class.
+     */
+    private static boolean declaresTools(ClassInfo classInfo, IndexView index) {
+        for (ClassInfo type : classHierarchy(classInfo, index)) {
+            for (AnnotationInstance tool : type.annotations(DotNames.TOOL)) {
+                if (tool.target().kind() == AnnotationTarget.Kind.METHOD) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private static List<MethodInfo> instanceNativeMethods(ClassInfo type) {
@@ -2156,6 +2171,14 @@ public class AiServicesProcessor {
                         }
                     }
 
+                    // the tools declared on an AI service class make the class a tool box of its AI service methods
+                    ClassInfo serviceClassToolBox = null;
+                    List<ClassInfo> serviceTools = Collections.emptyList();
+                    if (classBased && isRegisteredService && declaresTools(iface, index)) {
+                        serviceClassToolBox = iface;
+                        serviceTools = matchingBI.getToolClassInfos();
+                    }
+
                     FieldDescriptor contextField = classCreator.getFieldCreator("context", QuarkusAiServiceContext.class)
                             .setModifiers(Modifier.PRIVATE | Modifier.FINAL)
                             .getFieldDescriptor();
@@ -2210,7 +2233,7 @@ public class AiServicesProcessor {
                                 fallbackToDummyUserMessageItems.stream().map(
                                         FallbackToDummyUserMessageBuildItem::getPredicate)
                                         .reduce(mi -> false, Predicate::or),
-                                skipToolBoxPredicate, chatMemoryMayBlock);
+                                skipToolBoxPredicate, chatMemoryMayBlock, serviceClassToolBox, serviceTools);
                         if (!methodCreateInfo.getToolClassInfo().isEmpty()) {
                             if ((matchingBI != null)
                                     && matchingBI.getChatMemoryProviderSupplierClassDotName() == null) {
@@ -2512,7 +2535,9 @@ public class AiServicesProcessor {
             Predicate<MethodInfo> skipOutputFormatInstructionsPredicate,
             Predicate<MethodInfo> fallbackToDummyUserMessagePredicate,
             Predicate<MethodInfo> skipToolBoxPredicate,
-            boolean chatMemoryMayBlock) {
+            boolean chatMemoryMayBlock,
+            ClassInfo serviceClassToolBox,
+            List<ClassInfo> serviceTools) {
         validateReturnType(method);
 
         boolean requiresModeration = method.hasAnnotation(LangChain4jDotNames.MODERATE);
@@ -2579,6 +2604,18 @@ public class AiServicesProcessor {
                 : gatherMethodToolInfo(method, index,
                         toolQualifierProviders.stream().map(
                                 ToolQualifierProvider.BuildItem::getProvider).toList());
+        if ((serviceClassToolBox != null) && !skipToolBoxPredicate.test(method)) {
+            // method specific tools replace the tools of the service at runtime, so a method using the service class as
+            // a tool box also gets the tools of the service, unless it declares a @ToolBox of its own
+            if (methodToolClassInfo.isEmpty()) {
+                for (ClassInfo serviceTool : serviceTools) {
+                    methodToolClassInfo.put(serviceTool.name().toString(),
+                            toolQualifier(serviceTool, toolQualifierProviders));
+                }
+            }
+            methodToolClassInfo.put(serviceClassToolBox.name().toString(),
+                    toolQualifier(serviceClassToolBox, toolQualifierProviders));
+        }
 
         List<String> methodMcpClientNames = gatherMethodMcpClientNames(method);
         List<String> methodSkillNames = gatherMethodSkillNames(method, skipToolBoxPredicate);
@@ -3385,6 +3422,16 @@ public class AiServicesProcessor {
             }
         }
         return result;
+    }
+
+    private static AnnotationLiteral<?> toolQualifier(ClassInfo toolClass,
+            List<ToolQualifierProvider.BuildItem> toolQualifierProviders) {
+        for (ToolQualifierProvider.BuildItem toolQualifierProvider : toolQualifierProviders) {
+            if (toolQualifierProvider.getProvider().supports(toolClass)) {
+                return toolQualifierProvider.getProvider().qualifier(toolClass);
+            }
+        }
+        return null;
     }
 
     private List<String> gatherMethodToolClassNames(MethodInfo method) {
