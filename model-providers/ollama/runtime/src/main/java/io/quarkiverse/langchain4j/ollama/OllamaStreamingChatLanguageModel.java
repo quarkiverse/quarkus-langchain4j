@@ -19,6 +19,7 @@ import dev.langchain4j.model.ModelProvider;
 import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.model.chat.listener.ChatModelListener;
 import dev.langchain4j.model.chat.request.ChatRequestParameters;
+import dev.langchain4j.model.chat.response.CompleteToolCall;
 import dev.langchain4j.model.chat.response.PartialThinking;
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
 import dev.langchain4j.model.output.TokenUsage;
@@ -137,9 +138,15 @@ public class OllamaStreamingChatLanguageModel implements StreamingChatModel {
                                     if (response.message().toolCalls() != null) {
                                         List<ToolExecutionRequest> toolContext = context.get(TOOLS_CONTEXT);
                                         List<ToolCall> toolCalls = response.message().toolCalls();
-                                        toolCalls.stream()
-                                                .map(ToolCall::toToolExecutionRequest)
-                                                .forEach(toolContext::add);
+                                        for (ToolCall toolCall : toolCalls) {
+                                            // Ollama never streams tool calls token by token: "arguments" is always
+                                            // a complete JSON object, so every element is a complete tool call and
+                                            // is reported as such right away (as upstream's OllamaClient does)
+                                            ToolExecutionRequest toolExecutionRequest = toolCall.toToolExecutionRequest();
+                                            int index = toolContext.size();
+                                            toolContext.add(toolExecutionRequest);
+                                            handler.onCompleteToolCall(new CompleteToolCall(index, toolExecutionRequest));
+                                        }
                                     }
 
                                     if (!response.message().content().isEmpty()) {
