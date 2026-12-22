@@ -1150,6 +1150,8 @@ String result = workflow.process(sessionId, input);
 
 A rollback does not undo what the tools of the discarded steps did outside the scope.
 
+In dev mode, the Checkpoints page of the Dev UI shows the history of the scopes in memory, and can roll them back or fork them.
+
 NOTE: Each checkpoint also keeps a copy of the chat memories of the agents, even after they are deleted from their `ChatMemoryStore`.
 A store can leave them out by returning `false` from `recordsChatMemories()`.
 

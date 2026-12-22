@@ -1,5 +1,6 @@
 import { LitElement, html, css } from 'lit';
 import { JsonRpc } from 'jsonrpc';
+import { RouterController } from 'router-controller';
 import '@vaadin/select';
 import '@vaadin/button';
 import '@vaadin/text-field';
@@ -85,6 +86,7 @@ export class QwcAgentsTesting extends LitElement {
     };
 
     jsonRpc = new JsonRpc(this);
+    routerController = new RouterController(this);
 
     constructor() {
         super();
@@ -96,8 +98,19 @@ export class QwcAgentsTesting extends LitElement {
         this._invoking = false;
     }
 
+    connectedCallback() {
+        super.connectedCallback();
+        this._selectAgent(this.routerController.getQueryParameter('root'));
+    }
+
     _onAgentSelected(e) {
         const className = e.target.value;
+        if (className !== (this._selectedAgent ? this._selectedAgent.className : '')) {
+            this._selectAgent(className);
+        }
+    }
+
+    _selectAgent(className) {
         this._selectedAgent = this._agents.find(a => a.className === className) || null;
         this._selectedMethod = null;
         this._paramValues = {};
@@ -179,6 +192,7 @@ export class QwcAgentsTesting extends LitElement {
                 <vaadin-select
                     label="Agent"
                     .items="${agentItems}"
+                    .value="${this._selectedAgent ? this._selectedAgent.className : ''}"
                     @value-changed="${this._onAgentSelected}">
                 </vaadin-select>
             </div>

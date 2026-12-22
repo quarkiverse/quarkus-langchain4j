@@ -8,6 +8,7 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -20,6 +21,7 @@ import jakarta.enterprise.context.control.ActivateRequestContext;
 import org.jboss.logging.Logger;
 
 import dev.langchain4j.agentic.agent.AgentUnavailableException;
+import dev.langchain4j.agentic.internal.AgenticScopeOwner;
 import dev.langchain4j.agentic.observability.AgentInvocation;
 import dev.langchain4j.agentic.observability.AgentMonitor;
 import dev.langchain4j.agentic.observability.HtmlReportGenerator;
@@ -28,6 +30,9 @@ import dev.langchain4j.agentic.planner.AgentArgument;
 import dev.langchain4j.agentic.planner.AgentInstance;
 import dev.langchain4j.agentic.planner.AgenticSystemTopology;
 import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.agentic.scope.AgenticScopeCheckpoint;
+import dev.langchain4j.agentic.scope.AgenticScopeKey;
+import dev.langchain4j.agentic.scope.AgenticScopeRegistry;
 import dev.langchain4j.agentic.workflow.ConditionalAgent;
 import dev.langchain4j.agentic.workflow.ConditionalAgentInstance;
 import dev.langchain4j.agentic.workflow.LoopAgentInstance;
@@ -198,6 +203,149 @@ public class AgenticJsonRpcService {
             return "<html><body><p>No root agents detected.</p></body></html>";
         }
         return HtmlReportGenerator.generateExecution(root.monitor());
+    }
+
+    /**
+     * The checkpoints of the scopes that a root agent holds in memory, oldest first. A checkpoint that is not
+     * {@code current} was discarded by a rollback, or cannot be rolled back to because its tools were compensated.
+     */
+    public JsonObject getCheckpoints(int index) {
+        MonitoredRoot root = rootAt(index);
+        if (root == null) {
+            return new JsonObject().put("error", "No root agents detected");
+        }
+        AgenticScopeRegistry registry = registryOf(root);
+        JsonArray scopes = new JsonArray();
+        if (registry == null || !registry.keepsCheckpoints()) {
+            return new JsonObject().put("keepsCheckpoints", false).put("scopes", scopes);
+        }
+        try {
+            for (AgenticScopeKey key : registry.getAllAgenticScopeKeysInMemory()) {
+                AgenticScope scope = registry.getInMemory(key.memoryId());
+                if (scope == null) {
+                    continue;
+                }
+                List<AgenticScopeCheckpoint> history = scope.history();
+                if (!history.isEmpty()) {
+                    scopes.add(new JsonObject()
+                            .put("memoryId", String.valueOf(key.memoryId()))
+                            .put("checkpoints", serializeCheckpoints(history, scope.checkpoints())));
+                }
+            }
+            return new JsonObject().put("keepsCheckpoints", true).put("scopes", scopes);
+        } catch (Exception e) {
+            log.warn("Failed to list the checkpoints", e);
+            return new JsonObject().put("error", "Failed to list the checkpoints: " + e.getMessage());
+        }
+    }
+
+    private static JsonArray serializeCheckpoints(List<AgenticScopeCheckpoint> history,
+            List<AgenticScopeCheckpoint> current) {
+        Set<Long> currentIds = new HashSet<>();
+        for (AgenticScopeCheckpoint checkpoint : current) {
+            currentIds.add(checkpoint.id());
+        }
+        JsonArray checkpoints = new JsonArray();
+        for (AgenticScopeCheckpoint checkpoint : history) {
+            JsonObject json = new JsonObject()
+                    .put("id", checkpoint.id())
+                    .put("event", checkpoint.event().name())
+                    .put("name", checkpoint.name())
+                    .put("agentName", checkpoint.agentName())
+                    .put("createdAtMillis", checkpoint.createdAt().toEpochMilli())
+                    .put("current", currentIds.contains(checkpoint.id()));
+            if (checkpoint.source() != null) {
+                json.put("sourceMemoryId", String.valueOf(checkpoint.source().memoryId()))
+                        .put("sourceId", checkpoint.source().checkpointId());
+            }
+            checkpoints.add(json);
+        }
+        return checkpoints;
+    }
+
+    /**
+     * @param rootKey the class name of the root agent, since its index can change when the application restarts
+     */
+    @ActivateRequestContext
+    public JsonObject rollbackToCheckpoint(String rootKey, String memoryId, long checkpointId) {
+        try {
+            scopeOf(rootKey, memoryId).rollback(checkpointId);
+            return new JsonObject().put("success", true);
+        } catch (Exception e) {
+            return failure(e);
+        }
+    }
+
+    /**
+     * @param rootKey the class name of the root agent, since its index can change when the application restarts
+     */
+    @ActivateRequestContext
+    public JsonObject forkCheckpoint(String rootKey, String memoryId, long checkpointId, String newMemoryId) {
+        try {
+            AgenticScope scope = scopeOf(rootKey, memoryId);
+            scope.fork(checkpointId, toMemoryIdType(newMemoryId, scope.memoryId()));
+            return new JsonObject().put("success", true);
+        } catch (Exception e) {
+            return failure(e);
+        }
+    }
+
+    private static JsonObject failure(Exception e) {
+        return new JsonObject()
+                .put("success", false)
+                .put("error", e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName());
+    }
+
+    private static AgenticScope scopeOf(String rootKey, String memoryId) {
+        for (MonitoredRoot root : DevAgentMonitorHolder.roots()) {
+            AgenticScopeRegistry registry = rootKey(root.agent()).equals(rootKey) ? registryOf(root) : null;
+            if (registry == null) {
+                continue;
+            }
+            for (AgenticScopeKey key : registry.getAllAgenticScopeKeysInMemory()) {
+                AgenticScope scope = String.valueOf(key.memoryId()).equals(memoryId)
+                        ? registry.getInMemory(key.memoryId())
+                        : null;
+                if (scope != null) {
+                    return scope;
+                }
+            }
+        }
+        throw new IllegalArgumentException("No scope in memory with the memory id '" + memoryId + "' for " + rootKey);
+    }
+
+    private static AgenticScopeRegistry registryOf(MonitoredRoot root) {
+        return root.agent() instanceof AgenticScopeOwner owner ? owner.registry() : null;
+    }
+
+    /**
+     * Converts the memory id typed in the Dev UI to the type of an existing one, without which the agent would never
+     * find the fork.
+     */
+    private static Object toMemoryIdType(String memoryId, Object existing) {
+        if (memoryId == null || memoryId.isBlank()) {
+            throw new IllegalArgumentException("The new memory id must not be blank");
+        }
+        String trimmed = memoryId.trim();
+        if (existing instanceof String) {
+            return trimmed;
+        }
+        try {
+            if (existing instanceof Integer) {
+                return Integer.valueOf(trimmed);
+            }
+            if (existing instanceof Long) {
+                return Long.valueOf(trimmed);
+            }
+            if (existing instanceof UUID) {
+                return UUID.fromString(trimmed);
+            }
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException(
+                    "The new memory id must be a valid " + existing.getClass().getSimpleName() + ": " + trimmed, e);
+        }
+        throw new IllegalArgumentException(
+                "Memory ids of type " + existing.getClass().getName() + " cannot be created from the Dev UI");
     }
 
     private static MonitoredRoot rootAt(int index) {

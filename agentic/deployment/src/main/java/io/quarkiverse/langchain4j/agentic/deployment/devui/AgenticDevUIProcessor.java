@@ -83,6 +83,11 @@ public class AgenticDevUIProcessor {
                 .icon("font-awesome-solid:chart-line"));
 
         card.addPage(Page.webComponentPageBuilder()
+                .title("Checkpoints")
+                .componentLink("qwc-agents-checkpoints.js")
+                .icon("font-awesome-solid:clock-rotate-left"));
+
+        card.addPage(Page.webComponentPageBuilder()
                 .title("Testing")
                 .componentLink("qwc-agents-testing.js")
                 .icon("font-awesome-solid:play"));
