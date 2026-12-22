@@ -1003,6 +1003,16 @@ By default an `AgenticScope` lives only in memory, so a workflow waiting for a h
 To keep it, declare one bean implementing `dev.langchain4j.agentic.scope.AgenticScopeStore`. If there are several, mark the one to use with `@Alternative` and `@Priority`; otherwise the build fails.
 The extension sets it on the workflows, supervisors and planner agents it creates, and the agentic system uses the one of its root agent, so there is no need to call `AgenticScopePersister.setStore(...)`.
 If the application needs another store for its own use, give that bean a custom CDI qualifier: the extension ignores it, and the agents keep using the one without a qualifier. Do not use `@Named` instead of a custom qualifier: CDI treats a bean with only a name as if it had no qualifier, so the build would fail because there are two stores.
+To give one agentic system a store of its own, declare a method annotated with `@AgenticScopeStoreSupplier` on its root agent. It takes precedence over the bean, and can receive a store with a qualifier:
+
+[source,java]
+----
+@AgenticScopeStoreSupplier
+static AgenticScopeStore store(@Audited AgenticScopeStore store) {
+    return store;
+}
+----
+
 An agentic system built with the `AgenticServices` builders is not created by the extension: inject the store and pass it to the builder of its root agent with `agenticScopeStore(store)`.
 
 [source,java]
@@ -1095,6 +1105,53 @@ public class ApprovalResource {
 
 NOTE: The in-memory copy of a scope is used before the store.
 When several replicas share one store, make sure that a given memory id is resumed by one replica only.
+
+=== Checkpoints, Rollback and Fork
+
+An `AgenticScopeStore` holds the latest copy of a scope only.
+A store that implements `dev.langchain4j.agentic.scope.AgenticScopeCheckpointStore` keeps the copy saved at each step, as a checkpoint, so that a scope can go back to any of them.
+Declare it as a bean like any other store. LangChain4j provides one that keeps the checkpoints in memory, for development and tests:
+
+[source,java]
+----
+@ApplicationScoped
+public class AgenticScopeStoreProducer {
+
+    @Produces
+    @Singleton
+    AgenticScopeStore store() {
+        return new InMemoryAgenticScopeStore();
+    }
+}
+----
+
+The scope of an agent invoked with a `@MemoryId` then offers these operations:
+
+* `history()` lists all its checkpoints, from the oldest
+* `checkpoints()` lists the ones that led to its current state, from the newest
+* `checkpoint(name)` saves one on request
+* `rollback(checkpointId)` puts the scope back to a checkpoint, and the next invocation goes on from there
+* `fork(checkpointId, newMemoryId)` creates another scope from a checkpoint, under another memory id, and leaves the first one as it is
+
+For example, a human decision can be taken again by rolling back to the suspension of the workflow, without repeating the steps before it:
+
+[source,java]
+----
+AgenticScope scope = workflow.getAgenticScope(sessionId);
+for (AgenticScopeCheckpoint checkpoint : scope.checkpoints()) {
+    if (checkpoint.event() == AgenticScopeCheckpoint.Event.SUSPENDED) {
+        scope.rollback(checkpoint.id());
+        break;
+    }
+}
+scope.completePendingResponse("human-review", "REJECTED");
+String result = workflow.process(sessionId, input);
+----
+
+A rollback does not undo what the tools of the discarded steps did outside the scope.
+
+NOTE: Each checkpoint also keeps a copy of the chat memories of the agents, even after they are deleted from their `ChatMemoryStore`.
+A store can leave them out by returning `false` from `recordsChatMemories()`.
 
 == Configuring the Chat Model
 
@@ -1574,7 +1631,7 @@ public interface RefundApprover {
 
 CDI parameters can be declared on the methods annotated with:
 
-* any supplier annotation: `@ChatModelSupplier`, `@StreamingChatModelSupplier`, `@ChatMemorySupplier`, `@ChatMemoryProviderSupplier`, `@ToolsSupplier`, `@ToolProviderSupplier`, `@ContentRetrieverSupplier`, `@RetrievalAugmentorSupplier`, `@AgentListenerSupplier`, `@SystemMessageProviderSupplier`, `@UserMessageProviderSupplier`, `@McpClientSupplier`, `@PlannerSupplier`, `@A2AServerUrlSupplier`, `@ParallelExecutor`, `@DecisionModelSupplier` and `@DecisionThresholdSupplier`
+* any supplier annotation: `@ChatModelSupplier`, `@StreamingChatModelSupplier`, `@ChatMemorySupplier`, `@ChatMemoryProviderSupplier`, `@ToolsSupplier`, `@ToolProviderSupplier`, `@ContentRetrieverSupplier`, `@RetrievalAugmentorSupplier`, `@AgentListenerSupplier`, `@AgenticScopeStoreSupplier`, `@SystemMessageProviderSupplier`, `@UserMessageProviderSupplier`, `@McpClientSupplier`, `@PlannerSupplier`, `@A2AServerUrlSupplier`, `@ParallelExecutor`, `@DecisionModelSupplier` and `@DecisionThresholdSupplier`
 * `@ExitCondition`, `@ActivationCondition`, `@Output`, `@BeforeCall`, `@ErrorHandler`, `@SupervisorRequest` and `@A2AClientCustomizer`
 * `@Agent`, on the `static` method of a non-AI agent, and `@HumanInTheLoop`
 
@@ -1617,6 +1674,7 @@ Quarkus validates agent configurations at build time, catching errors before the
 * A `static` `@ActivationCondition` method must be `public`, on the agent and on its supertypes: LangChain4j silently ignores any other one
 * `@ErrorHandler` methods must take `ErrorContext` and return `ErrorRecoveryResult`
 * `@BeforeCall` methods must take `AgenticScope` and `@ChatMemoryProviderSupplier` methods must take the memory id as an `Object`
+* `@AgenticScopeStoreSupplier` methods must return `AgenticScopeStore`, and can only be declared on agents that orchestrate sub-agents
 * `@ParallelExecutor` methods must return `Executor`, and neither they nor `@A2AServerUrlSupplier` methods can have parameters
 * In all the rules above, the parameters annotated with `@CdiBean` or with a CDI qualifier are not counted, and each of them must resolve to exactly one bean
 * `@ModelName` and `@ChatModelSupplier` cannot be used on the same agent
@@ -1707,6 +1765,11 @@ Quarkus validates agent configurations at build time, catching errors before the
 |`@ParallelExecutor`
 |helper method
 |Provides `Executor` for parallel workflows.
+|CDI beans only.
+
+|`@AgenticScopeStoreSupplier`
+|helper method
+|Provides the `AgenticScopeStore` of an agentic system, on its root agent.
 |CDI beans only.
 
 |`@Decide`
