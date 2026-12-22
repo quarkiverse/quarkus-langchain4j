@@ -15,12 +15,11 @@ import dev.langchain4j.store.embedding.weaviate.WeaviateEmbeddingStore;
 import io.quarkiverse.langchain4j.EmbeddingStoreName;
 import io.quarkiverse.langchain4j.deployment.EmbeddingStoreBuildItem;
 import io.quarkiverse.langchain4j.runtime.NamedConfigUtil;
-import io.quarkiverse.langchain4j.weaviate.runtime.WeaviateRecorder;
+import io.quarkiverse.langchain4j.weaviate.runtime.WeaviateBeanCreators;
+import io.quarkiverse.langchain4j.weaviate.runtime.WeaviateEmbeddingStoreConfig;
 import io.quarkus.arc.deployment.SyntheticBeanBuildItem;
 import io.quarkus.deployment.annotations.BuildProducer;
 import io.quarkus.deployment.annotations.BuildStep;
-import io.quarkus.deployment.annotations.ExecutionTime;
-import io.quarkus.deployment.annotations.Record;
 import io.quarkus.deployment.builditem.FeatureBuildItem;
 import io.weaviate.client.WeaviateClient;
 
@@ -28,6 +27,7 @@ class WeaviateProcessor {
 
     public static final DotName WEAVIATE_EMBEDDING_STORE = DotName.createSimple(WeaviateEmbeddingStore.class);
     public static final DotName WEAVIATE_CLIENT = DotName.createSimple(WeaviateClient.class);
+    private static final ClassType WEAVIATE_CONFIG = ClassType.create(WeaviateEmbeddingStoreConfig.class);
 
     static final String FEATURE = "langchain4j-weaviate";
 
@@ -37,10 +37,8 @@ class WeaviateProcessor {
     }
 
     @BuildStep
-    @Record(ExecutionTime.RUNTIME_INIT)
     public void createBeans(
             BuildProducer<SyntheticBeanBuildItem> beanProducer,
-            WeaviateRecorder recorder,
             BuildProducer<EmbeddingStoreBuildItem> embeddingStoreProducer,
             WeaviateEmbeddingStoreBuildTimeConfig buildTimeConfig) {
 
@@ -54,7 +52,9 @@ class WeaviateProcessor {
                     .setRuntimeInit()
                     .unremovable()
                     .scope(ApplicationScoped.class)
-                    .supplier(recorder.weaviateStoreSupplier(NamedConfigUtil.DEFAULT_NAME))
+                    .addInjectionPoint(WEAVIATE_CONFIG)
+                    .creator(WeaviateBeanCreators.WeaviateEmbeddingStoreCreator.class)
+                    .param(WeaviateBeanCreators.STORE_NAME_PARAM, NamedConfigUtil.DEFAULT_NAME)
                     .done());
 
             beanProducer.produce(SyntheticBeanBuildItem
@@ -64,7 +64,9 @@ class WeaviateProcessor {
                     .setRuntimeInit()
                     .unremovable()
                     .scope(ApplicationScoped.class)
-                    .supplier(recorder.weaviateClientSupplier(NamedConfigUtil.DEFAULT_NAME))
+                    .addInjectionPoint(WEAVIATE_CONFIG)
+                    .creator(WeaviateBeanCreators.WeaviateClientCreator.class)
+                    .param(WeaviateBeanCreators.STORE_NAME_PARAM, NamedConfigUtil.DEFAULT_NAME)
                     .done());
 
             embeddingStoreProducer.produce(new EmbeddingStoreBuildItem());
@@ -88,7 +90,9 @@ class WeaviateProcessor {
                     .unremovable()
                     .scope(ApplicationScoped.class)
                     .addQualifier(storeNameQualifier)
-                    .supplier(recorder.weaviateStoreSupplier(storeName))
+                    .addInjectionPoint(WEAVIATE_CONFIG)
+                    .creator(WeaviateBeanCreators.WeaviateEmbeddingStoreCreator.class)
+                    .param(WeaviateBeanCreators.STORE_NAME_PARAM, storeName)
                     .done());
 
             beanProducer.produce(SyntheticBeanBuildItem
@@ -99,7 +103,9 @@ class WeaviateProcessor {
                     .unremovable()
                     .scope(ApplicationScoped.class)
                     .addQualifier(storeNameQualifier)
-                    .supplier(recorder.weaviateClientSupplier(storeName))
+                    .addInjectionPoint(WEAVIATE_CONFIG)
+                    .creator(WeaviateBeanCreators.WeaviateClientCreator.class)
+                    .param(WeaviateBeanCreators.STORE_NAME_PARAM, storeName)
                     .done());
 
             embeddingStoreProducer.produce(new EmbeddingStoreBuildItem());
