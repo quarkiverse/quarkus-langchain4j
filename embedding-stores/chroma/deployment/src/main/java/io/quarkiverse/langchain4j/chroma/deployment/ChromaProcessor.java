@@ -54,7 +54,8 @@ class ChromaProcessor {
                             ClassType.create(ChromaEmbeddingStore.class),
                             ParameterizedType.create(EmbeddingStore.class, ClassType.create(TextSegment.class)))
                     .setRuntimeInit()
-                    .defaultBean()
+                    .reserve(true)
+                    .priority(0)
                     .unremovable()
                     .scope(ApplicationScoped.class)
                     .createWith(recorder.chromaStoreFunction(NamedConfigUtil.DEFAULT_NAME))
@@ -77,7 +78,8 @@ class ChromaProcessor {
                             ClassType.create(ChromaEmbeddingStore.class),
                             ParameterizedType.create(EmbeddingStore.class, ClassType.create(TextSegment.class)))
                     .setRuntimeInit()
-                    .defaultBean()
+                    .reserve(true)
+                    .priority(0)
                     .unremovable()
                     .scope(ApplicationScoped.class)
                     .addQualifier(storeNameQualifier)

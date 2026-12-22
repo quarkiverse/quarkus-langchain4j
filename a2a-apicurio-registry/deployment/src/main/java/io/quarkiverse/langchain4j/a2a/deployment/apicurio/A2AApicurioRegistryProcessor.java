@@ -52,7 +52,8 @@ public class A2AApicurioRegistryProcessor {
         beanProducer.produce(SyntheticBeanBuildItem
                 .configure(AGENTS_REGISTRY)
                 .setRuntimeInit()
-                .defaultBean()
+                .reserve(true)
+                .priority(0)
                 .unremovable()
                 .scope(ApplicationScoped.class)
                 .createWith(recorder.agentsRegistryFunction())

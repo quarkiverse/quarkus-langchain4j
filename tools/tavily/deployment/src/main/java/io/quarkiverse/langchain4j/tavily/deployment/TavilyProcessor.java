@@ -39,7 +39,8 @@ public class TavilyProcessor {
                 .configure(TAVILY_WEB_SEARCH_ENGINE)
                 .types(ClassType.create(WebSearchEngine.class),
                         ClassType.create(QuarkusTavilyWebSearchEngine.class))
-                .defaultBean()
+                .reserve(true)
+                .priority(0)
                 .setRuntimeInit()
                 .unremovable()
                 .scope(ApplicationScoped.class)

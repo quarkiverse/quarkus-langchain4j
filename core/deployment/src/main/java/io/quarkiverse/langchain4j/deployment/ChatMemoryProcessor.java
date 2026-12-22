@@ -34,7 +34,8 @@ public class ChatMemoryProcessor {
                 .setRuntimeInit()
                 .addInjectionPoint(ClassType.create(ChatMemoryStore.class))
                 .scope(ApplicationScoped.class)
-                .defaultBean();
+                .reserve(true)
+                .priority(0);
 
         if (buildConfig.type() == ChatMemoryBuildConfig.Type.MESSAGE_WINDOW) {
             fun = recorder.messageWindow();

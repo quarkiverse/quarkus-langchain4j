@@ -5,16 +5,18 @@ import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
 
+import jakarta.annotation.Priority;
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.inject.Reserve;
 import jakarta.inject.Inject;
 
 import dev.langchain4j.service.tool.ToolProvider;
 import dev.langchain4j.skills.Skill;
 import dev.langchain4j.skills.Skills;
 import io.quarkiverse.langchain4j.runtime.skills.SkillsConfigurator;
-import io.quarkus.arc.DefaultBean;
 
-@DefaultBean
+@Reserve
+@Priority(0)
 @ApplicationScoped
 public class DefaultSkillsConfigurator implements SkillsConfigurator {
 

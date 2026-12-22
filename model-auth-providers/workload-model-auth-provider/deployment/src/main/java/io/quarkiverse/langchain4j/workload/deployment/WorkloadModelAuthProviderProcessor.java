@@ -45,7 +45,8 @@ public class WorkloadModelAuthProviderProcessor {
         var builder = SyntheticBeanBuildItem
                 .configure(MODEL_AUTH_PROVIDER)
                 .setRuntimeInit()
-                .defaultBean()
+                .reserve(true)
+                .priority(0)
                 .unremovable()
                 .scope(ApplicationScoped.class)
                 .addInjectionPoint(ClassType.create(DotName.createSimple(Vertx.class)))

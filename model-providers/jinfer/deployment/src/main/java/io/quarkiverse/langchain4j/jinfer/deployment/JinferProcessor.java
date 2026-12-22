@@ -110,7 +110,8 @@ public class JinferProcessor {
 
             var chat = SyntheticBeanBuildItem.configure(CHAT_MODEL)
                     .setRuntimeInit()
-                    .defaultBean()
+                    .reserve(true)
+                    .priority(0)
                     .scope(ApplicationScoped.class)
                     .supplier(recorder.chatModel(configName));
             addQualifierIfNecessary(chat, configName);
@@ -118,7 +119,8 @@ public class JinferProcessor {
 
             var streaming = SyntheticBeanBuildItem.configure(STREAMING_CHAT_MODEL)
                     .setRuntimeInit()
-                    .defaultBean()
+                    .reserve(true)
+                    .priority(0)
                     .scope(ApplicationScoped.class)
                     .supplier(recorder.streamingChatModel(configName));
             addQualifierIfNecessary(streaming, configName);
@@ -138,7 +140,8 @@ public class JinferProcessor {
             String configName = selected.getConfigName();
             var embedding = SyntheticBeanBuildItem.configure(EMBEDDING_MODEL)
                     .setRuntimeInit()
-                    .defaultBean()
+                    .reserve(true)
+                    .priority(0)
                     .unremovable()
                     .scope(ApplicationScoped.class)
                     .supplier(recorder.embeddingModel(configName));
@@ -159,7 +162,8 @@ public class JinferProcessor {
             String configName = selected.getConfigName();
             var scoring = SyntheticBeanBuildItem.configure(SCORING_MODEL)
                     .setRuntimeInit()
-                    .defaultBean()
+                    .reserve(true)
+                    .priority(0)
                     .unremovable()
                     .scope(ApplicationScoped.class)
                     .supplier(recorder.scoringModel(configName));
@@ -180,7 +184,8 @@ public class JinferProcessor {
             String configName = selected.getConfigName();
             var transcription = SyntheticBeanBuildItem.configure(AUDIO_TRANSCRIPTION_MODEL)
                     .setRuntimeInit()
-                    .defaultBean()
+                    .reserve(true)
+                    .priority(0)
                     .unremovable()
                     .scope(ApplicationScoped.class)
                     .supplier(recorder.transcriptionModel(configName));
@@ -216,7 +221,8 @@ public class JinferProcessor {
         for (String configName : ttsNames) {
             var tts = SyntheticBeanBuildItem.configure(JinferDotNames.TEXT_TO_SPEECH_MODEL)
                     .setRuntimeInit()
-                    .defaultBean()
+                    .reserve(true)
+                    .priority(0)
                     .unremovable()
                     .scope(ApplicationScoped.class)
                     .supplier(recorder.ttsModel(configName));
