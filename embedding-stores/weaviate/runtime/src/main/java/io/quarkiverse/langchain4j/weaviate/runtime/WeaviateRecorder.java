@@ -7,7 +7,9 @@ import io.quarkiverse.langchain4j.runtime.NamedConfigUtil;
 import io.quarkus.runtime.RuntimeValue;
 import io.quarkus.runtime.annotations.Recorder;
 import io.weaviate.client.Config;
+import io.weaviate.client.WeaviateAuthClient;
 import io.weaviate.client.WeaviateClient;
+import io.weaviate.client.v1.auth.exception.AuthException;
 
 @Recorder
 public class WeaviateRecorder {
@@ -19,7 +21,21 @@ public class WeaviateRecorder {
 
     public Supplier<WeaviateClient> weaviateClientSupplier(String storeName) {
         WeaviateStoreRuntimeConfig storeConfig = correspondingStoreConfig(storeName);
-        return () -> new WeaviateClient(new Config(storeConfig.scheme(), storeConfig.host() + ":" + storeConfig.port()));
+        return new Supplier<WeaviateClient>() {
+            @Override
+            public WeaviateClient get() {
+                Config config = new Config(storeConfig.scheme(), storeConfig.host() + ":" + storeConfig.port());
+                String apiKey = storeConfig.apiKey().orElse(null);
+                if (apiKey == null || apiKey.isBlank()) {
+                    return new WeaviateClient(config);
+                }
+                try {
+                    return WeaviateAuthClient.apiKey(config, apiKey);
+                } catch (AuthException e) {
+                    throw new IllegalArgumentException("Unable to create the Weaviate client with the configured API key", e);
+                }
+            }
+        };
     }
 
     public Supplier<WeaviateEmbeddingStore> weaviateStoreSupplier(String storeName) {
