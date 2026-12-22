@@ -44,6 +44,7 @@ public class AgenticDevUIProcessor {
             AgenticLangChain4jDotNames.RETRIEVAL_AUGMENTER_SUPPLIER,
             AgenticLangChain4jDotNames.TOOL_SUPPLIER,
             AgenticLangChain4jDotNames.TOOL_PROVIDER_SUPPLIER,
+            AgenticLangChain4jDotNames.HALLUCINATED_TOOL_NAME_STRATEGY_SUPPLIER,
             AgenticLangChain4jDotNames.AGENT_LISTENER_SUPPLIER,
             AgenticLangChain4jDotNames.PARALLEL_EXECUTOR,
             AgenticLangChain4jDotNames.ACTIVATION_CONDITION,
