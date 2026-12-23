@@ -433,7 +433,7 @@ public class AiServicesProcessor {
         }
     }
 
-    private static Set<String> gatherToolNames(ClassInfo toolClass, IndexView index) {
+    static Set<String> gatherToolNames(ClassInfo toolClass, IndexView index) {
         Set<String> toolNames = new HashSet<>();
         Set<String> seenMethodSignatures = new HashSet<>();
         ClassInfo current = toolClass;
@@ -1744,6 +1744,9 @@ public class AiServicesProcessor {
                     }
                 }
             }
+            for (MethodInfo method : bi.getServiceClassInfo().methods()) {
+                allSkillNames.addAll(SkillToolBoxProcessor.skillToolClasses(method).keySet());
+            }
         }
         if (!allSkillNames.isEmpty()) {
             recorder.validateSkillNames(beanContainer.getValue(), List.copyOf(allSkillNames));
@@ -2249,6 +2252,13 @@ public class AiServicesProcessor {
                                     .map(UnremovableBeanBuildItem::beanTypes)
                                     .forEach(unremovableBeanProducer::produce);
                         }
+                        for (Map<String, AnnotationLiteral<?>> skillToolClassInfo : methodCreateInfo.getSkillToolClassInfo()
+                                .values()) {
+                            for (String skillToolClassName : skillToolClassInfo.keySet()) {
+                                unremovableBeanProducer.produce(
+                                        UnremovableBeanBuildItem.beanTypes(DotName.createSimple(skillToolClassName)));
+                            }
+                        }
                         perMethodMetadata.put(methodId, methodCreateInfo);
 
                         { // actual method we need to implement
@@ -2619,6 +2629,9 @@ public class AiServicesProcessor {
 
         List<String> methodMcpClientNames = gatherMethodMcpClientNames(method);
         List<String> methodSkillNames = gatherMethodSkillNames(method, skipToolBoxPredicate);
+        Map<String, Map<String, AnnotationLiteral<?>>> methodSkillToolClassInfo = skipToolBoxPredicate.test(method)
+                ? Collections.emptyMap()
+                : gatherMethodSkillToolInfo(method, index, toolQualifierProviders);
         String accumulatorClassName = AiServicesMethodBuildItem.gatherAccumulator(method);
         String responseAugmenterClassName = AiServicesMethodBuildItem.gatherResponseAugmenter(method);
 
@@ -2627,7 +2640,8 @@ public class AiServicesProcessor {
         //  worker thread too.
         boolean switchToWorkerThreadForToolExecution = chatMemoryMayBlock
                 || detectIfToolExecutionRequiresAWorkerThread(method, tools,
-                        methodToolClassInfo.keySet(), methodMcpClientNames, index);
+                        withSkillToolClassNames(methodToolClassInfo.keySet(), methodSkillToolClassInfo),
+                        methodMcpClientNames, index);
 
         TypeArgMapper typeArgMapper = new TypeArgMapper(method.declaringClass(), index);
         var methodReturnTypeSignature = typeSignature(method.returnType(), typeArgMapper);
@@ -2645,7 +2659,8 @@ public class AiServicesProcessor {
                 userMessageInfo, memoryIdParamPosition, sharedMemoryName, requiresModeration, methodReturnTypeSignature,
                 overrideChatModelParamPosition, chatRequestParametersParamPosition,
                 metricsTimedInfo, metricsCountedInfo, spanInfo, responseSchemaInfo,
-                methodToolClassInfo, methodMcpClientNames, methodSkillNames, switchToWorkerThreadForToolExecution,
+                methodToolClassInfo, methodMcpClientNames, methodSkillNames, methodSkillToolClassInfo,
+                switchToWorkerThreadForToolExecution,
                 chatMemoryMayBlock, accumulatorClassName, responseAugmenterClassName, gatherInputGuardrails(method),
                 gatherOutputGuardrails(method, methodReturnTypeSignature));
     }
@@ -3470,6 +3485,33 @@ public class AiServicesProcessor {
         }
 
         return Arrays.asList(mcpClientNames);
+    }
+
+    /**
+     * The tool classes of the skills of the method, with their qualifiers, by skill name.
+     */
+    private Map<String, Map<String, AnnotationLiteral<?>>> gatherMethodSkillToolInfo(MethodInfo method, IndexView index,
+            List<ToolQualifierProvider.BuildItem> toolQualifierProviders) {
+        Map<String, Map<String, AnnotationLiteral<?>>> result = new LinkedHashMap<>();
+        for (Map.Entry<String, Set<DotName>> skillTools : SkillToolBoxProcessor.skillToolClasses(method).entrySet()) {
+            Map<String, AnnotationLiteral<?>> toolClassInfo = new LinkedHashMap<>();
+            for (DotName toolClassName : skillTools.getValue()) {
+                ClassInfo toolClass = index.getClassByName(toolClassName);
+                toolClassInfo.put(toolClassName.toString(),
+                        toolClass == null ? null : toolQualifier(toolClass, toolQualifierProviders));
+            }
+            result.put(skillTools.getKey(), toolClassInfo);
+        }
+        return result;
+    }
+
+    private static Collection<String> withSkillToolClassNames(Collection<String> toolClassNames,
+            Map<String, Map<String, AnnotationLiteral<?>>> skillToolClassInfo) {
+        List<String> result = new ArrayList<>(toolClassNames);
+        for (Map<String, AnnotationLiteral<?>> toolClassInfo : skillToolClassInfo.values()) {
+            result.addAll(toolClassInfo.keySet());
+        }
+        return result;
     }
 
     private List<String> gatherMethodSkillNames(MethodInfo method, Predicate<MethodInfo> skipPredicate) {

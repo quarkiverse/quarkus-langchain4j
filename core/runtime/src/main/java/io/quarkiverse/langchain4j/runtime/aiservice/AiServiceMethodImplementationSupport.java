@@ -123,6 +123,7 @@ import io.quarkiverse.langchain4j.PdfUrl;
 import io.quarkiverse.langchain4j.VideoUrl;
 import io.quarkiverse.langchain4j.memory.HistoryViewChatMemory;
 import io.quarkiverse.langchain4j.response.ResponseAugmenterParams;
+import io.quarkiverse.langchain4j.runtime.AiServicesRecorder;
 import io.quarkiverse.langchain4j.runtime.ContextLocals;
 import io.quarkiverse.langchain4j.runtime.QuarkusServiceOutputParser;
 import io.quarkiverse.langchain4j.runtime.ResponseSchemaUtil;
@@ -390,8 +391,10 @@ public class AiServiceMethodImplementationSupport {
         String skillsSystemMessage = null;
         SkillsConfigurator skillsConfigurator = effectiveSkillNames == null ? null
                 : Arc.container().select(SkillsConfigurator.class).get();
+        Map<String, List<AiServiceTool>> skillTools = skillsConfigurator == null ? Collections.emptyMap()
+                : AiServicesRecorder.skillTools(continuedMethod);
         ToolProvider skillsToolProvider = skillsConfigurator == null ? null
-                : skillsConfigurator.createToolProvider(effectiveSkillNames);
+                : skillsConfigurator.createToolProvider(effectiveSkillNames, skillTools);
         boolean dynamicToolProvider = context.hasDynamicToolProvider()
                 || (skillsToolProvider != null && skillsToolProvider.isDynamic());
         if (skillsToolProvider != null) {
@@ -414,6 +417,9 @@ public class AiServiceMethodImplementationSupport {
         // Whether a tool call of this invocation can need a decision before it runs. The calls are then decided by
         // the upstream ToolService (tool call policy and tools that require approval), round by round.
         boolean toolsRequireApproval = ToolApprovalSupport.anyRequiresApproval(toolExecutors);
+        for (List<AiServiceTool> toolsOfSkill : skillTools.values()) {
+            toolsRequireApproval |= ToolApprovalSupport.anyRequiresApproval(toolsOfSkill);
+        }
         boolean providedToolsRequireApproval = ToolApprovalSupport.anyRequiresApproval(providedTools.values());
         // The tools of a tool provider are only known now. When one of them requires approval and the method cannot
         // return a suspension, the ToolService fails the round of such a call.

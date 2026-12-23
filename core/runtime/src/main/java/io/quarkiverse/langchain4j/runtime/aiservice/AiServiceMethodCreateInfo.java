@@ -15,6 +15,7 @@ import org.eclipse.microprofile.config.ConfigProvider;
 
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.model.chat.request.json.JsonSchema;
+import dev.langchain4j.service.tool.AiServiceTool;
 import dev.langchain4j.service.tool.ToolExecutor;
 import io.quarkiverse.langchain4j.guardrails.InputGuardrailsLiteral;
 import io.quarkiverse.langchain4j.guardrails.OutputGuardrailsLiteral;
@@ -47,6 +48,7 @@ public final class AiServiceMethodCreateInfo {
     private final Map<String, AnnotationLiteral<?>> toolClassInfo;
     private final List<String> mcpClientNames;
     private final List<String> skillNames;
+    private final Map<String, Map<String, AnnotationLiteral<?>>> skillToolClassInfo;
     private final ResponseSchemaInfo responseSchemaInfo;
 
     // support for guardrails
@@ -59,6 +61,7 @@ public final class AiServiceMethodCreateInfo {
     // these are populated when the AiService method is first called which can happen on any thread
     private transient final List<ToolSpecification> toolSpecifications = new CopyOnWriteArrayList<>();
     private transient final Map<String, ToolExecutor> toolExecutors = new ConcurrentHashMap<>();
+    private transient volatile Map<String, List<AiServiceTool>> skillTools;
 
     // Don't cache the instances, because of scope issues (some will need to be re-queried)
     private transient Class<? extends AiResponseAugmenter<?>> augmenter;
@@ -89,6 +92,7 @@ public final class AiServiceMethodCreateInfo {
             Map<String, AnnotationLiteral<?>> toolClassInfo,
             List<String> mcpClientNames,
             List<String> skillNames,
+            Map<String, Map<String, AnnotationLiteral<?>>> skillToolClassInfo,
             boolean switchToWorkerThreadForToolExecution,
             boolean chatMemoryMayBlock,
             String outputTokenAccumulatorClassName,
@@ -119,6 +123,7 @@ public final class AiServiceMethodCreateInfo {
         this.toolClassInfo = toolClassInfo;
         this.mcpClientNames = mcpClientNames;
         this.skillNames = skillNames;
+        this.skillToolClassInfo = skillToolClassInfo;
         this.inputGuardrails = inputGuardrails;
         this.outputGuardrails = outputGuardrails;
         this.outputTokenAccumulatorClassName = outputTokenAccumulatorClassName;
@@ -209,6 +214,18 @@ public final class AiServiceMethodCreateInfo {
 
     public List<String> getSkillNames() {
         return skillNames;
+    }
+
+    public Map<String, Map<String, AnnotationLiteral<?>>> getSkillToolClassInfo() {
+        return skillToolClassInfo;
+    }
+
+    public Map<String, List<AiServiceTool>> getSkillTools() {
+        return skillTools;
+    }
+
+    public void setSkillTools(Map<String, List<AiServiceTool>> skillTools) {
+        this.skillTools = skillTools;
     }
 
     public List<ToolSpecification> getToolSpecifications() {
