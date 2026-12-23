@@ -111,7 +111,8 @@ public class InProcessEmbeddingProcessor {
             var builder = SyntheticBeanBuildItem
                     .configure(DotName.createSimple(embedding.className()))
                     .types(EmbeddingModel.class)
-                    .defaultBean()
+                    .reserve(true)
+                    .priority(0)
                     .setRuntimeInit()
                     .unremovable()
                     .scope(ApplicationScoped.class)

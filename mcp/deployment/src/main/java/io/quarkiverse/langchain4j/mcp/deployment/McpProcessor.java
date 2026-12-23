@@ -215,7 +215,8 @@ public class McpProcessor {
                         .configure(MCP_CLIENT)
                         .addQualifier(qualifier)
                         .setRuntimeInit()
-                        .defaultBean()
+                        .reserve(true)
+                        .priority(0)
                         .unremovable()
                         // TODO: should we allow other scopes?
                         .scope(ApplicationScoped.class)
@@ -233,7 +234,8 @@ public class McpProcessor {
                 SyntheticBeanBuildItem.ExtendedBeanConfigurator configurator = SyntheticBeanBuildItem
                         .configure(LangChain4jDotNames.TOOL_PROVIDER)
                         .setRuntimeInit()
-                        .defaultBean()
+                        .reserve(true)
+                        .priority(0)
                         .unremovable()
                         .scope(ApplicationScoped.class)
                         .createWith(recorder.toolProviderFunction(clients.keySet(),
@@ -253,7 +255,8 @@ public class McpProcessor {
             SyntheticBeanBuildItem.ExtendedBeanConfigurator configurator = SyntheticBeanBuildItem
                     .configure(LangChain4jDotNames.TOOL_PROVIDER)
                     .setRuntimeInit()
-                    .defaultBean()
+                    .reserve(true)
+                    .priority(0)
                     .unremovable()
                     .scope(ApplicationScoped.class)
                     .createWith(recorder.toolProviderFunction(Collections.emptySet(), Collections.emptyMap()));
@@ -277,7 +280,8 @@ public class McpProcessor {
             beanProducer.produce(SyntheticBeanBuildItem
                     .configure(MCP_REGISTRY_CLIENT)
                     .addQualifier(qualifier)
-                    .defaultBean()
+                    .reserve(true)
+                    .priority(0)
                     .setRuntimeInit()
                     .unremovable()
                     .scope(ApplicationScoped.class)

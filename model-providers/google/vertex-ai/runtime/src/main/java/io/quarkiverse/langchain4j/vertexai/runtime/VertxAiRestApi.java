@@ -7,7 +7,9 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.concurrent.ExecutorService;
 
+import jakarta.annotation.Priority;
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.inject.Reserve;
 import jakarta.ws.rs.BeanParam;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
@@ -22,7 +24,6 @@ import org.jboss.resteasy.reactive.client.spi.ResteasyReactiveClientRequestFilte
 import com.google.auth.oauth2.GoogleCredentials;
 
 import io.quarkiverse.langchain4j.runtime.SensitiveHeaderMasker;
-import io.quarkus.arc.DefaultBean;
 import io.vertx.core.Handler;
 import io.vertx.core.MultiMap;
 import io.vertx.core.buffer.Buffer;
@@ -99,7 +100,8 @@ public interface VertxAiRestApi {
     }
 
     @ApplicationScoped
-    @DefaultBean
+    @Reserve
+    @Priority(0)
     class ApplicationDefaultAuthProvider implements AuthProvider {
 
         @Override

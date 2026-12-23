@@ -61,7 +61,8 @@ class OracleEmbeddingStoreProcessor {
                             ClassType.create(EmbeddingStore.class),
                             ParameterizedType.create(EmbeddingStore.class, ClassType.create(TextSegment.class)))
                     .setRuntimeInit()
-                    .defaultBean()
+                    .reserve(true)
+                    .priority(0)
                     .unremovable()
                     .scope(ApplicationScoped.class)
                     .createWith(recorder.embeddingStoreFunction(defaultDatasourceName, NamedConfigUtil.DEFAULT_NAME))
@@ -93,7 +94,8 @@ class OracleEmbeddingStoreProcessor {
                             ClassType.create(EmbeddingStore.class),
                             ParameterizedType.create(EmbeddingStore.class, ClassType.create(TextSegment.class)))
                     .setRuntimeInit()
-                    .defaultBean()
+                    .reserve(true)
+                    .priority(0)
                     .unremovable()
                     .scope(ApplicationScoped.class)
                     .addQualifier(storeNameQualifier)

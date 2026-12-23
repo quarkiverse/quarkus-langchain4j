@@ -115,7 +115,8 @@ public class MistralAiProcessor {
                 var builder = SyntheticBeanBuildItem
                         .configure(CHAT_MODEL)
                         .setRuntimeInit()
-                        .defaultBean()
+                        .reserve(true)
+                        .priority(0)
                         .scope(ApplicationScoped.class)
                         .addInjectionPoint(ParameterizedType.create(DotNames.CDI_INSTANCE,
                                 new Type[] { ParameterizedType.create(DotNames.MODEL_BUILDER_CUSTOMIZER,
@@ -128,7 +129,8 @@ public class MistralAiProcessor {
                 var streamingBuilder = SyntheticBeanBuildItem
                         .configure(STREAMING_CHAT_MODEL)
                         .setRuntimeInit()
-                        .defaultBean()
+                        .reserve(true)
+                        .priority(0)
                         .scope(ApplicationScoped.class)
                         .addInjectionPoint(ParameterizedType.create(DotNames.CDI_INSTANCE,
                                 new Type[] { ParameterizedType.create(DotNames.MODEL_BUILDER_CUSTOMIZER,
@@ -146,7 +148,8 @@ public class MistralAiProcessor {
                 var builder = SyntheticBeanBuildItem
                         .configure(EMBEDDING_MODEL)
                         .setRuntimeInit()
-                        .defaultBean()
+                        .reserve(true)
+                        .priority(0)
                         .unremovable()
                         .scope(ApplicationScoped.class)
                         .addInjectionPoint(ParameterizedType.create(DotNames.CDI_INSTANCE,
@@ -165,7 +168,8 @@ public class MistralAiProcessor {
                 var builder = SyntheticBeanBuildItem
                         .configure(MODERATION_MODEL)
                         .setRuntimeInit()
-                        .defaultBean()
+                        .reserve(true)
+                        .priority(0)
                         .scope(ApplicationScoped.class)
                         .addInjectionPoint(ParameterizedType.create(DotNames.CDI_INSTANCE,
                                 new Type[] { ParameterizedType.create(DotNames.MODEL_BUILDER_CUSTOMIZER,

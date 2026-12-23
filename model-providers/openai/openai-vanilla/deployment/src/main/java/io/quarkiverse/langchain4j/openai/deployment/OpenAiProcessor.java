@@ -166,7 +166,8 @@ public class OpenAiProcessor {
                 var builder = SyntheticBeanBuildItem
                         .configure(EMBEDDING_MODEL)
                         .setRuntimeInit()
-                        .defaultBean()
+                        .reserve(true)
+                        .priority(0)
                         .unremovable()
                         .scope(ApplicationScoped.class)
                         .addInjectionPoint(Type.create(ProxyConfigurationRegistry.class))
@@ -188,7 +189,8 @@ public class OpenAiProcessor {
                 var builder = SyntheticBeanBuildItem
                         .configure(MODERATION_MODEL)
                         .setRuntimeInit()
-                        .defaultBean()
+                        .reserve(true)
+                        .priority(0)
                         .scope(ApplicationScoped.class)
                         .addInjectionPoint(Type.create(ProxyConfigurationRegistry.class))
                         .addInjectionPoint(ParameterizedType.create(DotNames.CDI_INSTANCE,
@@ -209,7 +211,8 @@ public class OpenAiProcessor {
                 var builder = SyntheticBeanBuildItem
                         .configure(IMAGE_MODEL)
                         .setRuntimeInit()
-                        .defaultBean()
+                        .reserve(true)
+                        .priority(0)
                         .scope(ApplicationScoped.class)
                         .addInjectionPoint(Type.create(ProxyConfigurationRegistry.class))
                         .addInjectionPoint(ParameterizedType.create(DotNames.CDI_INSTANCE,
@@ -230,7 +233,8 @@ public class OpenAiProcessor {
                 var builder = SyntheticBeanBuildItem
                         .configure(AUDIO_TRANSCRIPTION_MODEL)
                         .setRuntimeInit()
-                        .defaultBean()
+                        .reserve(true)
+                        .priority(0)
                         .scope(ApplicationScoped.class)
                         .addInjectionPoint(Type.create(ProxyConfigurationRegistry.class))
                         .addInjectionPoint(ParameterizedType.create(DotNames.CDI_INSTANCE,
@@ -251,7 +255,8 @@ public class OpenAiProcessor {
                 var builder = SyntheticBeanBuildItem
                         .configure(DECISION_MODEL)
                         .setRuntimeInit()
-                        .defaultBean()
+                        .reserve(true)
+                        .priority(0)
                         .unremovable()
                         .scope(ApplicationScoped.class)
                         .addInjectionPoint(Type.create(ProxyConfigurationRegistry.class))
@@ -279,7 +284,8 @@ public class OpenAiProcessor {
         return SyntheticBeanBuildItem
                 .configure(beanType)
                 .setRuntimeInit()
-                .defaultBean()
+                .reserve(true)
+                .priority(0)
                 .scope(ApplicationScoped.class)
                 .addInjectionPoint(Type.create(ProxyConfigurationRegistry.class))
                 .addInjectionPoint(ParameterizedType.create(DotNames.CDI_INSTANCE,

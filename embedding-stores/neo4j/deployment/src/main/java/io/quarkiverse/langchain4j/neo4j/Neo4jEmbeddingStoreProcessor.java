@@ -52,7 +52,8 @@ public class Neo4jEmbeddingStoreProcessor {
                             ClassType.create(EmbeddingStore.class),
                             ClassType.create(NEO4J_EMBEDDING_STORE),
                             ParameterizedType.create(EmbeddingStore.class, ClassType.create(TextSegment.class)))
-                    .defaultBean()
+                    .reserve(true)
+                    .priority(0)
                     .setRuntimeInit()
                     .unremovable()
                     .scope(ApplicationScoped.class)
@@ -82,7 +83,8 @@ public class Neo4jEmbeddingStoreProcessor {
                             ClassType.create(EmbeddingStore.class),
                             ClassType.create(NEO4J_EMBEDDING_STORE),
                             ParameterizedType.create(EmbeddingStore.class, ClassType.create(TextSegment.class)))
-                    .defaultBean()
+                    .reserve(true)
+                    .priority(0)
                     .setRuntimeInit()
                     .unremovable()
                     .scope(ApplicationScoped.class)

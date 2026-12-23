@@ -253,7 +253,8 @@ public class WatsonxProcessor {
         beanProducer.produce(SyntheticBeanBuildItem
                 .configure(TOOL_SERVICE)
                 .setRuntimeInit()
-                .defaultBean()
+                .reserve(true)
+                .priority(0)
                 .unremovable()
                 .scope(ApplicationScoped.class)
                 .supplier(recorder.toolService())
@@ -263,7 +264,8 @@ public class WatsonxProcessor {
             var builder = SyntheticBeanBuildItem
                     .configure(builtinToolClass.getDotName())
                     .setRuntimeInit()
-                    .defaultBean()
+                    .reserve(true)
+                    .priority(0)
                     .unremovable()
                     .addInjectionPoint(ParameterizedType.create(DotNames.CDI_INSTANCE,
                             new Type[] { ClassType.create(WatsonxDotNames.TOOL_SERVICE) }, null))
@@ -318,7 +320,8 @@ public class WatsonxProcessor {
                 var textExtractionBuilder = SyntheticBeanBuildItem
                         .configure(TEXT_EXTRACTION)
                         .setRuntimeInit()
-                        .defaultBean()
+                        .reserve(true)
+                        .priority(0)
                         .unremovable()
                         .scope(ApplicationScoped.class)
                         .addInjectionPoint(ParameterizedType.create(DotNames.CDI_INSTANCE,
@@ -343,7 +346,8 @@ public class WatsonxProcessor {
                 var textClassificationBuilder = SyntheticBeanBuildItem
                         .configure(TEXT_CLASSIFICATION)
                         .setRuntimeInit()
-                        .defaultBean()
+                        .reserve(true)
+                        .priority(0)
                         .unremovable()
                         .scope(ApplicationScoped.class)
                         .addInjectionPoint(ParameterizedType.create(DotNames.CDI_INSTANCE,
@@ -363,7 +367,8 @@ public class WatsonxProcessor {
             var createSchemaBuilder = SyntheticBeanBuildItem
                     .configure(CREATE_SCHEMA)
                     .setRuntimeInit()
-                    .defaultBean()
+                    .reserve(true)
+                    .priority(0)
                     .unremovable()
                     .scope(ApplicationScoped.class)
                     .addInjectionPoint(ParameterizedType.create(DotNames.CDI_INSTANCE,
@@ -382,7 +387,8 @@ public class WatsonxProcessor {
             var improveSchemaBuilder = SyntheticBeanBuildItem
                     .configure(IMPROVE_SCHEMA)
                     .setRuntimeInit()
-                    .defaultBean()
+                    .reserve(true)
+                    .priority(0)
                     .unremovable()
                     .scope(ApplicationScoped.class)
                     .addInjectionPoint(ParameterizedType.create(DotNames.CDI_INSTANCE,
@@ -401,7 +407,8 @@ public class WatsonxProcessor {
             var mergeSchemaBuilder = SyntheticBeanBuildItem
                     .configure(MERGE_SCHEMA)
                     .setRuntimeInit()
-                    .defaultBean()
+                    .reserve(true)
+                    .priority(0)
                     .unremovable()
                     .scope(ApplicationScoped.class)
                     .addInjectionPoint(ParameterizedType.create(DotNames.CDI_INSTANCE,
@@ -420,7 +427,8 @@ public class WatsonxProcessor {
             var clusterSchemaBuilder = SyntheticBeanBuildItem
                     .configure(CLUSTER_SCHEMA)
                     .setRuntimeInit()
-                    .defaultBean()
+                    .reserve(true)
+                    .priority(0)
                     .unremovable()
                     .scope(ApplicationScoped.class)
                     .addInjectionPoint(ParameterizedType.create(DotNames.CDI_INSTANCE,
@@ -445,7 +453,8 @@ public class WatsonxProcessor {
             var chatBuilder = SyntheticBeanBuildItem
                     .configure(CHAT_MODEL)
                     .setRuntimeInit()
-                    .defaultBean()
+                    .reserve(true)
+                    .priority(0)
                     .unremovable()
                     .scope(ApplicationScoped.class)
                     .addInjectionPoint(ParameterizedType.create(DotNames.CDI_INSTANCE,
@@ -470,7 +479,8 @@ public class WatsonxProcessor {
             var streamingBuilder = SyntheticBeanBuildItem
                     .configure(STREAMING_CHAT_MODEL)
                     .setRuntimeInit()
-                    .defaultBean()
+                    .reserve(true)
+                    .priority(0)
                     .unremovable()
                     .scope(ApplicationScoped.class)
                     .addInjectionPoint(ParameterizedType.create(DotNames.CDI_INSTANCE,
@@ -502,7 +512,8 @@ public class WatsonxProcessor {
                 var builder = SyntheticBeanBuildItem
                         .configure(EMBEDDING_MODEL)
                         .setRuntimeInit()
-                        .defaultBean()
+                        .reserve(true)
+                        .priority(0)
                         .unremovable()
                         .scope(ApplicationScoped.class)
                         .addInjectionPoint(ParameterizedType.create(DotNames.CDI_INSTANCE,
@@ -525,7 +536,8 @@ public class WatsonxProcessor {
                 var builder = SyntheticBeanBuildItem
                         .configure(IMAGE_MODEL)
                         .setRuntimeInit()
-                        .defaultBean()
+                        .reserve(true)
+                        .priority(0)
                         .unremovable()
                         .scope(ApplicationScoped.class)
                         .addInjectionPoint(ParameterizedType.create(DotNames.CDI_INSTANCE,
@@ -544,7 +556,8 @@ public class WatsonxProcessor {
                 var builder = SyntheticBeanBuildItem
                         .configure(SCORING_MODEL)
                         .setRuntimeInit()
-                        .defaultBean()
+                        .reserve(true)
+                        .priority(0)
                         .unremovable()
                         .scope(ApplicationScoped.class)
                         .addInjectionPoint(ParameterizedType.create(DotNames.CDI_INSTANCE,
@@ -563,7 +576,8 @@ public class WatsonxProcessor {
                 var builder = SyntheticBeanBuildItem
                         .configure(MODERATION_MODEL)
                         .setRuntimeInit()
-                        .defaultBean()
+                        .reserve(true)
+                        .priority(0)
                         .scope(ApplicationScoped.class)
                         .addInjectionPoint(ParameterizedType.create(DotNames.CDI_INSTANCE,
                                 new Type[] { ParameterizedType.create(DotNames.MODEL_BUILDER_CUSTOMIZER,

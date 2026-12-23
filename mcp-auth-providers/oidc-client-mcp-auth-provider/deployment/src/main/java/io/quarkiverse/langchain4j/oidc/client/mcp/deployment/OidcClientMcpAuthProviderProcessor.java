@@ -44,7 +44,8 @@ public class OidcClientMcpAuthProviderProcessor {
         beanProducer.produce(SyntheticBeanBuildItem
                 .configure(MCP_CLIENT_AUTH_PROVIDER)
                 .setRuntimeInit()
-                .defaultBean()
+                .reserve(true)
+                .priority(0)
                 .unremovable()
                 .scope(ApplicationScoped.class)
                 .addInjectionPoint(ClassType.create(DotName.createSimple(OidcClient.class)))
