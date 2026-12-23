@@ -254,6 +254,7 @@ public class OllamaRecorder {
                     .model(ollamaFixedConfig.chatModel().modelId())
                     .options(optionsBuilder.build())
                     .think(modelOptions.think().orElse(null))
+                    .returnThinking(modelOptions.returnThinking().orElse(null))
                     .configName(NamedConfigUtil.isDefault(configName) ? null : configName);
 
             return new Function<>() {

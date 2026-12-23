@@ -40,6 +40,7 @@ public class OllamaStreamingChatLanguageModel implements StreamingChatModel {
     private final String format;
     private final Options options;
     private final Boolean think;
+    private final boolean returnThinking;
     private final List<ChatModelListener> listeners;
     private final ChatRequestParameters defaultRequestParameters;
 
@@ -50,6 +51,7 @@ public class OllamaStreamingChatLanguageModel implements StreamingChatModel {
         format = builder.format;
         options = builder.options;
         think = builder.think;
+        returnThinking = builder.returnThinking != null && builder.returnThinking;
         this.listeners = builder.listeners;
         var parameters = ChatRequestParameters.builder().modelName(model);
         if (options != null) {
@@ -155,7 +157,7 @@ public class OllamaStreamingChatLanguageModel implements StreamingChatModel {
                                     }
 
                                     String thinking = response.message().thinking();
-                                    if (thinking != null && !thinking.isEmpty()) {
+                                    if (returnThinking && thinking != null && !thinking.isEmpty()) {
                                         ((List<String>) context.get(THINKING_CONTEXT)).add(thinking);
                                         handler.onPartialThinking(new PartialThinking(thinking));
                                     }
@@ -245,6 +247,7 @@ public class OllamaStreamingChatLanguageModel implements StreamingChatModel {
         private String format;
         private Options options;
         private Boolean think;
+        private Boolean returnThinking;
 
         private boolean logRequests = false;
         private boolean logResponses = false;
@@ -284,6 +287,17 @@ public class OllamaStreamingChatLanguageModel implements StreamingChatModel {
 
         public Builder think(Boolean val) {
             think = val;
+            return this;
+        }
+
+        /**
+         * Controls whether the {@code thinking} field of the Ollama response is returned inside
+         * {@link AiMessage#thinking()} and whether {@link StreamingChatResponseHandler#onPartialThinking(PartialThinking)}
+         * is invoked. It does not enable thinking for the LLM (see {@link #think(Boolean)}).
+         * Disabled by default, as in langchain4j's {@code OllamaStreamingChatModel} and the blocking model.
+         */
+        public Builder returnThinking(Boolean val) {
+            returnThinking = val;
             return this;
         }
 
