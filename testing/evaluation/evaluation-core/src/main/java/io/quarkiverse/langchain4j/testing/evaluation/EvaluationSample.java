@@ -1,8 +1,13 @@
 package io.quarkiverse.langchain4j.testing.evaluation;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.List;
+import java.util.Optional;
 
 /**
  * A sample for evaluation.
@@ -10,6 +15,50 @@ import java.util.List;
  * @param <T> the type of the expected output.
  */
 public record EvaluationSample<T>(String name, Parameters parameters, T expectedOutput, List<String> tags) {
+
+    /**
+     * A hash of the parameters and the expected output, which a baseline records to tell whether a sample with the same
+     * name still asks the same question.
+     * <p>
+     * Values are hashed through {@link String#valueOf(Object)}. The name and the tags are not part of it.
+     * </p>
+     *
+     * @return 16 hexadecimal digits, or empty when a value has no stable text, such as an object that does not
+     *         override {@link Object#toString()}
+     */
+    public Optional<String> fingerprint() {
+        StringBuilder text = new StringBuilder();
+        for (Parameter parameter : parameters.list()) {
+            String name = parameter instanceof Parameter.NamedParameter named ? named.name() : null;
+            if (!append(text, name == null ? "#" : "=" + name) || !append(text, parameter.value())) {
+                return Optional.empty();
+            }
+        }
+        if (!append(text, "expected") || !append(text, expectedOutput)) {
+            return Optional.empty();
+        }
+        try {
+            byte[] hash = MessageDigest.getInstance("SHA-256").digest(text.toString().getBytes(StandardCharsets.UTF_8));
+            return Optional.of(HexFormat.of().formatHex(hash, 0, 8));
+        } catch (NoSuchAlgorithmException e) {
+            // every Java platform provides SHA-256
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /**
+     * Appends a value prefixed by its length, so that the boundaries between values are part of the hash.
+     *
+     * @return {@code false} when the text of the value changes from run to run
+     */
+    private static boolean append(StringBuilder text, Object value) {
+        String string = String.valueOf(value);
+        if (value != null && string.equals(value.getClass().getName() + "@" + Integer.toHexString(value.hashCode()))) {
+            return false;
+        }
+        text.append(string.length()).append(':').append(string);
+        return true;
+    }
 
     /**
      * Create a new builder.
