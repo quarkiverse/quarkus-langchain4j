@@ -11,6 +11,10 @@ import java.util.function.Function;
 
 import org.jboss.logging.Logger;
 
+import io.quarkus.arc.Arc;
+import io.quarkus.arc.ArcContainer;
+import io.quarkus.arc.ManagedContext;
+
 public class Scorer implements Closeable {
 
     private static final Logger LOG = Logger.getLogger(Scorer.class);
@@ -50,13 +54,14 @@ public class Scorer implements Closeable {
         CountDownLatch latch = new CountDownLatch(samples.size() * trials);
         var index = 0;
         for (EvaluationSample<T> sample : samples) {
-            // TODO Should we handle the context somehow.
             var currentIndex = index++;
             for (int trial = 0; trial < trials; trial++) {
                 var currentTrial = trial;
                 executor.submit(
                         () -> {
+                            ManagedContext requestContext = null;
                             try {
+                                requestContext = activateRequestContext();
                                 var response = execute(sample, function);
                                 LOG.infof("Evaluating sample `%s`", sample.name());
                                 for (EvaluationStrategy<T> strategy : strategies) {
@@ -89,6 +94,7 @@ public class Scorer implements Closeable {
                                                 currentIndex, currentTrial,
                                                 EvaluationResult.fromEvaluationThrowable(sample, e)));
                             } finally {
+                                terminateRequestContext(requestContext);
                                 latch.countDown();
                             }
                         });
@@ -184,6 +190,30 @@ public class Scorer implements Closeable {
                     thrown.getMessage(),
                     java.util.Map.of(),
                     advisory);
+        }
+    }
+
+    /**
+     * Activates a new request context on the current thread, when a CDI container is running.
+     * <p>
+     * No other request context can be active here: the scorer owns its threads and terminates the context that is
+     * current at the end of every execution, so each execution starts with a fresh one.
+     *
+     * @return the activated request context, or {@code null} if no CDI container is running
+     */
+    private static ManagedContext activateRequestContext() {
+        ArcContainer container = Arc.container();
+        if (container == null) {
+            return null;
+        }
+        ManagedContext requestContext = container.requestContext();
+        requestContext.activate();
+        return requestContext;
+    }
+
+    private static void terminateRequestContext(ManagedContext requestContext) {
+        if (requestContext != null) {
+            requestContext.terminate();
         }
     }
 
