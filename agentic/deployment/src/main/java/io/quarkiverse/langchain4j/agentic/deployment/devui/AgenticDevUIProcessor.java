@@ -45,6 +45,7 @@ public class AgenticDevUIProcessor {
             AgenticLangChain4jDotNames.TOOL_SUPPLIER,
             AgenticLangChain4jDotNames.TOOL_PROVIDER_SUPPLIER,
             AgenticLangChain4jDotNames.AGENT_LISTENER_SUPPLIER,
+            AgenticLangChain4jDotNames.AGENTIC_SCOPE_STORE_SUPPLIER,
             AgenticLangChain4jDotNames.PARALLEL_EXECUTOR,
             AgenticLangChain4jDotNames.ACTIVATION_CONDITION,
             AgenticLangChain4jDotNames.EXIT_CONDITION,
