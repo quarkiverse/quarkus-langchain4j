@@ -18,6 +18,7 @@ public final class Strategies {
     public static final String TIME_DECAY = "time-decay";
     public static final String RELEVANCE = "relevance";
     public static final String PIPELINE = "pipeline";
+    public static final String FACT_LEDGER = "fact-ledger";
 
     private Strategies() {
     }
