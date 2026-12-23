@@ -9,6 +9,7 @@ import java.util.function.Consumer;
 
 import org.jboss.resteasy.reactive.client.SseEvent;
 
+import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.exception.ContentFilteredException;
 import dev.langchain4j.http.client.sse.ServerSentEvent;
 import dev.langchain4j.internal.ExceptionMapper;
@@ -21,6 +22,7 @@ import dev.langchain4j.model.chat.request.ChatRequestParameters;
 import dev.langchain4j.model.chat.request.ResponseFormat;
 import dev.langchain4j.model.chat.request.ResponseFormatType;
 import dev.langchain4j.model.chat.response.ChatResponse;
+import dev.langchain4j.model.chat.response.CompleteToolCall;
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
 import io.quarkiverse.langchain4j.QuarkusJsonCodecFactory;
 import io.smallrye.mutiny.Multi;
@@ -147,6 +149,8 @@ public abstract class GeminiStreamingChatLanguageModel extends BaseGeminiChatMod
 
         private final GeminiStreamingResponseBuilder responseBuilder;
         private final MappingTrackingStreamingChatResponseHandler handler;
+        // position of the next function call within this response, counted across frames - as upstream GeminiService
+        private int toolIndex = 0;
 
         public OnItemConsumer(GeminiStreamingResponseBuilder responseBuilder,
                 MappingTrackingStreamingChatResponseHandler handler) {
@@ -182,14 +186,25 @@ public abstract class GeminiStreamingChatLanguageModel extends BaseGeminiChatMod
                 return;
             }
 
-            Optional<String> maybeText = responseBuilder.append(response);
-            maybeText.ifPresent(text -> {
+            GeminiStreamingResponseBuilder.TextAndTools textAndTools = responseBuilder.append(response);
+            textAndTools.maybeText().ifPresent(text -> {
                 try {
                     handler.onPartialResponse(text);
                 } catch (Exception ex) {
                     withLoggingExceptions(() -> handler.onError(ex));
                 }
             });
+            // Gemini sends every function call complete in a single part, so there is nothing to report as a
+            // partial tool call; each one is reported as complete as soon as its frame arrives, as upstream does.
+            for (ToolExecutionRequest tool : textAndTools.tools()) {
+                CompleteToolCall completeToolCall = new CompleteToolCall(toolIndex, tool);
+                toolIndex++;
+                try {
+                    handler.onCompleteToolCall(completeToolCall);
+                } catch (Exception ex) {
+                    withLoggingExceptions(() -> handler.onError(ex));
+                }
+            }
 
             // A frame that did not map to a typed callback is surfaced as a raw event, matching langchain4j.
             if (!handler.wasMapped()) {

@@ -43,15 +43,24 @@ class GeminiStreamingResponseBuilder {
     }
 
     /**
+     * The text and the function calls carried by a single streamed frame, to be reported through
+     * {@code onPartialResponse} and {@code onCompleteToolCall} respectively.
+     */
+    record TextAndTools(Optional<String> maybeText, List<ToolExecutionRequest> tools) {
+
+        static final TextAndTools EMPTY = new TextAndTools(Optional.empty(), List.of());
+    }
+
+    /**
      * Appends a partial response to the builder.
      *
      * @param partialResponse the partial response from Gemini AI
-     * @return an Optional containing the text of the partial response, or empty
-     *         if no valid text
+     * @return the text of the partial response (empty if it carries no valid text) and the function calls it carries
+     *         (empty if none) - Gemini sends each function call complete in one part, never argument by argument
      */
-    public Optional<String> append(GenerateContentResponse partialResponse) {
+    public TextAndTools append(GenerateContentResponse partialResponse) {
         if (partialResponse == null) {
-            return Optional.empty();
+            return TextAndTools.EMPTY;
         }
 
         updateId(partialResponse);
@@ -64,7 +73,7 @@ class GeminiStreamingResponseBuilder {
                 finishReason.set(FinishReason.CONTENT_FILTER);
                 blocked.set(GenerateContentResponseHandler.promptBlocked(partialResponse.promptFeedback()));
             }
-            return Optional.empty();
+            return TextAndTools.EMPTY;
         }
 
         Candidate firstCandidate = partialResponse.candidates().get(0);
@@ -72,13 +81,14 @@ class GeminiStreamingResponseBuilder {
 
         Candidate.Content content = firstCandidate.content();
         if (content == null || content.parts() == null) {
-            return Optional.empty();
+            return TextAndTools.EMPTY;
         }
 
         AiMessage message = fromGPartsToAiMessage(content.parts());
         updateContentAndFunctionCalls(message);
 
-        return Optional.ofNullable(message.text());
+        return new TextAndTools(Optional.ofNullable(message.text()),
+                message.hasToolExecutionRequests() ? message.toolExecutionRequests() : List.of());
     }
 
     /**
