@@ -1,28 +1,21 @@
 package io.quarkiverse.langchain4j.hibernate.deployment;
 
-import static io.quarkiverse.langchain4j.hibernate.runtime.DynamicEmbeddingStoreAdditionalMappingContributor.DEFAULT_DYNAMIC_PU_NAME;
-import static io.quarkus.hibernate.orm.deployment.util.HibernateProcessorSupport.setDialectAndStorageEngine;
-
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
-import java.util.Properties;
 import java.util.Set;
 
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.inject.Default;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EntityManagerFactory;
-import jakarta.persistence.PersistenceUnitTransactionType;
 
-import org.hibernate.boot.jaxb.SourceType;
-import org.hibernate.boot.jaxb.mapping.spi.JaxbEntityImpl;
-import org.hibernate.boot.jaxb.mapping.spi.JaxbEntityMappingsImpl;
-import org.hibernate.boot.jaxb.mapping.spi.JaxbTableImpl;
 import org.hibernate.boot.spi.AdditionalMappingContributor;
 import org.hibernate.cfg.SchemaToolingSettings;
+import org.hibernate.jpa.HibernateHints;
 import org.hibernate.tool.schema.Action;
 import org.jboss.jandex.AnnotationInstance;
 import org.jboss.jandex.AnnotationTarget;
@@ -45,14 +38,17 @@ import dev.langchain4j.store.embedding.hibernate.HibernateEmbeddingStore;
 import dev.langchain4j.store.embedding.hibernate.MetadataAttribute;
 import dev.langchain4j.store.embedding.hibernate.UnmappedMetadata;
 import io.agroal.api.AgroalPoolInterceptor;
+import io.quarkiverse.langchain4j.EmbeddingStoreName;
 import io.quarkiverse.langchain4j.deployment.EmbeddingStoreBuildItem;
 import io.quarkiverse.langchain4j.hibernate.runtime.DynamicEmbeddingStoreAdditionalMappingContributor;
 import io.quarkiverse.langchain4j.hibernate.runtime.HibernateEmbeddingStoreRecorder;
 import io.quarkiverse.langchain4j.hibernate.runtime.SetupVectorConfigAgroalPoolInterceptor;
 import io.quarkus.agroal.DataSource;
-import io.quarkus.agroal.spi.JdbcDataSourceBuildItem;
 import io.quarkus.arc.deployment.SyntheticBeanBuildItem;
 import io.quarkus.arc.processor.DotNames;
+import io.quarkus.datasource.common.runtime.DataSourceUtil;
+import io.quarkus.datasource.deployment.spi.DataSourceDbKindResolverBuildItem;
+import io.quarkus.datasource.runtime.DataSourceBuildTimeConfig;
 import io.quarkus.datasource.runtime.DataSourcesBuildTimeConfig;
 import io.quarkus.deployment.Capabilities;
 import io.quarkus.deployment.Capability;
@@ -63,24 +59,17 @@ import io.quarkus.deployment.annotations.Record;
 import io.quarkus.deployment.builditem.FeatureBuildItem;
 import io.quarkus.deployment.builditem.GeneratedResourceBuildItem;
 import io.quarkus.deployment.builditem.IndexDependencyBuildItem;
-import io.quarkus.deployment.builditem.SystemPropertyBuildItem;
 import io.quarkus.deployment.builditem.nativeimage.ReflectiveMethodBuildItem;
 import io.quarkus.deployment.builditem.nativeimage.ServiceProviderBuildItem;
 import io.quarkus.hibernate.orm.PersistenceUnit;
-import io.quarkus.hibernate.orm.deployment.HibernateOrmConfig;
 import io.quarkus.hibernate.orm.deployment.PersistenceUnitDescriptorBuildItem;
 import io.quarkus.hibernate.orm.deployment.PersistenceXmlDescriptorBuildItem;
 import io.quarkus.hibernate.orm.deployment.model.JpaModelIndexBuildItem;
-import io.quarkus.hibernate.orm.deployment.model.JpaModelPersistenceUnitContributionBuildItem;
-import io.quarkus.hibernate.orm.deployment.spi.DatabaseKindDialectBuildItem;
+import io.quarkus.hibernate.orm.deployment.spi.AdditionalPersistenceUnitBuildItem;
 import io.quarkus.hibernate.orm.deployment.spi.JpaModelPersistenceUnitMappingBuildItem;
-import io.quarkus.hibernate.orm.runtime.HibernateOrmPersistenceUnitProviderHelper;
-import io.quarkus.hibernate.orm.runtime.boot.QuarkusPersistenceUnitDescriptor;
-import io.quarkus.hibernate.orm.runtime.boot.xml.RecordableXmlMapping;
-import io.quarkus.hibernate.orm.runtime.config.DatabaseOrmCompatibilityVersion;
-import io.quarkus.hibernate.orm.runtime.migration.MultiTenancyStrategy;
-import io.quarkus.hibernate.orm.runtime.recording.RecordedConfig;
 import io.quarkus.runtime.configuration.ConfigurationException;
+import io.quarkus.runtime.util.ProgrammingParadigm;
+import io.quarkus.runtime.util.Reason;
 
 class HibernateEmbeddingStoreProcessor {
 
@@ -97,9 +86,8 @@ class HibernateEmbeddingStoreProcessor {
     private static final DotName UNMAPPED_METADATA = DotName.createSimple(UnmappedMetadata.class);
     private static final DotName METADATA_ATTRIBUTE = DotName.createSimple(MetadataAttribute.class);
 
+    private static final String DEFAULT_DYNAMIC_PU_NAME = "<langchain4j-hibernate-dynamic-default>";
     private static final String FEATURE = "langchain4j-hibernate";
-    private static final String CREATE_SCRIPT = "META-INF/langchain4j-hibernate-dynamic-create-script.sql";
-    private static final String LOAD_SCRIPT = "META-INF/langchain4j-hibernate-dynamic-load-script.sql";
     private static final String MAPPINGS_FILE = "META-INF/langchain4j-hibernate-dynamic-mappings.xml";
 
     @BuildStep
@@ -113,35 +101,145 @@ class HibernateEmbeddingStoreProcessor {
     }
 
     /**
-     * Contributes the dynamic persistence unit to the JPA model. This step must not depend on
-     * {@link JdbcDataSourceBuildItem}: on Quarkus 4 datasources are defined after persistence units are requested,
-     * and the JPA model feeds those requests, so consuming datasource items here would form a build cycle. The
-     * decision is therefore taken from build-time configuration only, and repeated identically in
-     * {@link #produceDynamicMappingBuildItem}.
+     * Declares one Hibernate ORM persistence unit per dynamic embedding store through
+     * {@link AdditionalPersistenceUnitBuildItem}. Hibernate ORM then takes care of requesting the datasource,
+     * resolving the dialect and recording the persistence unit.
+     * <p>
+     * This step must not depend on {@code JdbcDataSourceBuildItem}: datasources are defined after persistence units
+     * are requested, so consuming datasource items here would form a build cycle. The database kind is resolved
+     * through {@link DataSourceDbKindResolverBuildItem} instead, which only relies on build-time configuration and
+     * the available JDBC driver extensions.
      */
     @BuildStep
-    public void contributeDynamicPersistenceUnitModel(
-            HibernateGenericEmbeddingStoreBuildTimeConfig dynamicBuildTimeConfig,
+    void produceDynamicPersistenceUnits(
+            HibernateGenericBuildTimeConfig buildTimeConfig,
             Capabilities capabilities,
             DataSourcesBuildTimeConfig dataSourcesBuildTimeConfig,
+            DataSourceDbKindResolverBuildItem dbKindResolver,
             List<PersistenceXmlDescriptorBuildItem> persistenceXmlDescriptors,
-            BuildProducer<JpaModelPersistenceUnitContributionBuildItem> puContributionBuildItemBuildProducer,
-            BuildProducer<HibernateEmbeddingStoreMappingBuildItem> mappingBuildItemProducer) {
-        if (shouldCreateDynamicPersistenceUnit(dynamicBuildTimeConfig, capabilities, dataSourcesBuildTimeConfig,
-                persistenceXmlDescriptors)) {
-            puContributionBuildItemBuildProducer.produce(new JpaModelPersistenceUnitContributionBuildItem(
-                    DEFAULT_DYNAMIC_PU_NAME,
-                    null,
-                    Collections.emptyList(),
-                    List.of(MAPPINGS_FILE)));
-            mappingBuildItemProducer.produce(new HibernateEmbeddingStoreMappingBuildItem(
-                    DEFAULT_DYNAMIC_PU_NAME,
-                    EMBEDDING_ENTITY.toString(),
-                    dynamicBuildTimeConfig.distanceFunction()));
-        } else {
-            mappingBuildItemProducer.produce(new HibernateEmbeddingStoreMappingBuildItem(
-                    null, null, null));
+            List<HibernateEmbeddingStoreDatabaseKindMappingBuildItem> databaseKindMappings,
+            BuildProducer<AdditionalPersistenceUnitBuildItem> additionalPersistenceUnits,
+            BuildProducer<HibernateEmbeddingStoreMappingBuildItem> mappings,
+            BuildProducer<ServiceProviderBuildItem> serviceProviders,
+            BuildProducer<GeneratedResourceBuildItem> generatedResources,
+            BuildProducer<ReflectiveMethodBuildItem> reflectiveMethods) {
+        boolean anyDynamicStore = false;
+        if (buildTimeConfig.defaultConfig().defaultStoreEnabled()) {
+            anyDynamicStore |= produceDynamicPersistenceUnit(null, buildTimeConfig.defaultConfig(), capabilities,
+                    dataSourcesBuildTimeConfig, dbKindResolver, persistenceXmlDescriptors, databaseKindMappings,
+                    additionalPersistenceUnits, mappings, generatedResources, reflectiveMethods);
         }
+        for (Map.Entry<String, HibernateGenericEmbeddingStoreBuildTimeConfig> entry : buildTimeConfig.namedConfig()
+                .entrySet()) {
+            anyDynamicStore |= produceDynamicPersistenceUnit(entry.getKey(), entry.getValue(), capabilities,
+                    dataSourcesBuildTimeConfig, dbKindResolver, persistenceXmlDescriptors, databaseKindMappings,
+                    additionalPersistenceUnits, mappings, generatedResources, reflectiveMethods);
+        }
+        if (anyDynamicStore) {
+            serviceProviders.produce(new ServiceProviderBuildItem(AdditionalMappingContributor.class.getName(),
+                    DynamicEmbeddingStoreAdditionalMappingContributor.class.getName()));
+        }
+    }
+
+    private boolean produceDynamicPersistenceUnit(
+            String storeName,
+            HibernateGenericEmbeddingStoreBuildTimeConfig storeConfig,
+            Capabilities capabilities,
+            DataSourcesBuildTimeConfig dataSourcesBuildTimeConfig,
+            DataSourceDbKindResolverBuildItem dbKindResolver,
+            List<PersistenceXmlDescriptorBuildItem> persistenceXmlDescriptors,
+            List<HibernateEmbeddingStoreDatabaseKindMappingBuildItem> databaseKindMappings,
+            BuildProducer<AdditionalPersistenceUnitBuildItem> additionalPersistenceUnits,
+            BuildProducer<HibernateEmbeddingStoreMappingBuildItem> mappings,
+            BuildProducer<GeneratedResourceBuildItem> generatedResources,
+            BuildProducer<ReflectiveMethodBuildItem> reflectiveMethods) {
+        if (!shouldCreateDynamicPersistenceUnit(storeConfig, capabilities, dataSourcesBuildTimeConfig,
+                persistenceXmlDescriptors)) {
+            mappings.produce(new HibernateEmbeddingStoreMappingBuildItem(storeName, null, null, null, null, null));
+            return false;
+        }
+        if (!persistenceXmlDescriptors.isEmpty()) {
+            // Hibernate ORM ignores additional persistence units when a persistence.xml is used
+            throw new ConfigurationException(
+                    "The LangChain4j Hibernate dynamic embedding store configured through '"
+                            + configPrefix(storeName)
+                            + ".*' cannot be used together with a META-INF/persistence.xml file."
+                            + " Either remove the persistence.xml file or map the embedding entity in it.");
+        }
+
+        String dataSourceName = storeConfig.datasource().orElse(DataSourceUtil.DEFAULT_DATASOURCE_NAME);
+        Optional<String> dbKind = dbKindResolver.get().getOptional(dataSourceName);
+        if (dbKind.isEmpty()) {
+            throw new ConfigurationException(
+                    "Unable to determine the database kind of datasource '" + dataSourceName
+                            + "' used by the LangChain4j Hibernate dynamic embedding store configured through '"
+                            + configPrefix(storeName) + ".*': "
+                            + Reason.format(List.of(dbKindResolver.get().unavailableReason(dataSourceName,
+                                    ProgrammingParadigm.BLOCKING))),
+                    Set.of(DataSourceUtil.dataSourcePropertyKey(dataSourceName, "db-kind")));
+        }
+        Integer dimension = storeConfig.dimension().orElse(null);
+        if (dimension == null) {
+            throw new ConfigurationException(
+                    "The config property " + configPrefix(storeName)
+                            + ".dimension is required but it could not be found in any config source",
+                    Set.of(configPrefix(storeName) + ".dimension"));
+        }
+        DatabaseKind databaseKind = resolveDatabaseKindMapping(databaseKindMappings, dbKind.get()).getDatabaseKind();
+        String puName = dynamicPersistenceUnitName(storeName);
+        String resourceSuffix = storeName == null ? "" : "-" + storeName;
+        String createScript = "META-INF/langchain4j-hibernate-dynamic-create-script" + resourceSuffix + ".sql";
+        String loadScript = "META-INF/langchain4j-hibernate-dynamic-load-script" + resourceSuffix + ".sql";
+
+        AdditionalPersistenceUnitBuildItem.Builder persistenceUnit = AdditionalPersistenceUnitBuildItem
+                .builder(puName, new Reason("LangChain4j Hibernate dynamic embedding store configured through '"
+                        + configPrefix(storeName) + ".*'"))
+                .dataSourceName(dataSourceName)
+                .mappingFile(MAPPINGS_FILE)
+                .property(SchemaToolingSettings.JAKARTA_HBM2DDL_DATABASE_ACTION + ".orm",
+                        externalName(schemaManagementAction(storeConfig.schemaManagement().strategy())))
+                .property(DynamicEmbeddingStoreAdditionalMappingContributor.TABLE_CONFIGURATION, storeConfig.table())
+                .property(DynamicEmbeddingStoreAdditionalMappingContributor.DIMENSION_CONFIGURATION,
+                        dimension.toString());
+
+        String setupSql = databaseKind.getSetupSql();
+        if (setupSql != null) {
+            persistenceUnit
+                    .property(SchemaToolingSettings.JAKARTA_HBM2DDL_CREATE_SOURCE, "script-then-metadata")
+                    .property(SchemaToolingSettings.JAKARTA_HBM2DDL_CREATE_SCRIPT_SOURCE, createScript);
+            generatedResources.produce(new GeneratedResourceBuildItem(createScript,
+                    setupSql.getBytes(StandardCharsets.UTF_8)));
+        }
+        String importSql = storeConfig.createIndex()
+                ? databaseKind.createIndexDDL(storeConfig.distanceFunction(), storeConfig.indexType().orElse(null),
+                        storeConfig.table(), "embedding", storeConfig.indexOptions().orElse(null))
+                : null;
+        // Always set the load script, so that the default import.sql does not creep in
+        persistenceUnit.property(SchemaToolingSettings.JAKARTA_HBM2DDL_LOAD_SCRIPT_SOURCE, loadScript);
+        generatedResources.produce(new GeneratedResourceBuildItem(loadScript,
+                (importSql == null ? "" : importSql).getBytes(StandardCharsets.UTF_8)));
+        additionalPersistenceUnits.produce(persistenceUnit.build());
+
+        if (io.quarkus.datasource.common.runtime.DatabaseKind.isPostgreSQL(dbKind.get())) {
+            // Workaround for https://hibernate.atlassian.net/browse/HHH-19063
+            reflectiveMethods.produce(new ReflectiveMethodBuildItem(
+                    "Accessed in org.hibernate.engine.jdbc.env.internal.DefaultSchemaNameResolver.determineAppropriateResolverDelegate",
+                    "org.postgresql.jdbc.PgConnection", "getSchema"));
+        }
+
+        Map<String, Object> queryHints = new HashMap<>();
+        if (storeConfig.consistencyLevel().isPresent()) {
+            queryHints.put(HibernateHints.HINT_QUERY_DATABASE,
+                    List.of("consistencyLevel=" + storeConfig.consistencyLevel().get()));
+        }
+        mappings.produce(new HibernateEmbeddingStoreMappingBuildItem(
+                storeName,
+                dbKind.get(),
+                puName,
+                EMBEDDING_ENTITY.toString(),
+                storeConfig.distanceFunction(),
+                queryHints));
+        return true;
     }
 
     private boolean shouldCreateDynamicPersistenceUnit(
@@ -150,150 +248,60 @@ class HibernateEmbeddingStoreProcessor {
             List<PersistenceXmlDescriptorBuildItem> persistenceXmlDescriptors) {
         // Same rule Hibernate ORM used for its implied blocking persistence unit before the request model:
         // no blocking unit is implied when only Hibernate Reactive is present without any JDBC datasource
-        boolean anyJdbcDataSource = dataSourcesBuildTimeConfig.dataSources().values().stream()
-                .anyMatch(ds -> ds.dbKind().isPresent());
+        boolean anyJdbcDataSource = false;
+        for (DataSourceBuildTimeConfig dataSource : dataSourcesBuildTimeConfig.dataSources().values()) {
+            if (dataSource.dbKind().isPresent()) {
+                anyJdbcDataSource = true;
+                break;
+            }
+        }
         boolean impliedBlockingPersistenceUnit = !(capabilities.isPresent(Capability.HIBERNATE_REACTIVE)
                 && !anyJdbcDataSource);
         return !impliedBlockingPersistenceUnit && persistenceXmlDescriptors.isEmpty()
                 || !isEmpty(dynamicBuildTimeConfig);
     }
 
-    @BuildStep
-    public void produceDynamicMappingBuildItem(
-            HibernateGenericEmbeddingStoreBuildTimeConfig dynamicBuildTimeConfig,
-            BuildProducer<PersistenceUnitDescriptorBuildItem> persistenceUnitDescriptors,
-            DataSourcesBuildTimeConfig dataSourcesBuildTimeConfig,
-            BuildProducer<ServiceProviderBuildItem> serviceProviderBuildItem,
-            BuildProducer<ReflectiveMethodBuildItem> reflectiveMethods,
-            BuildProducer<SystemPropertyBuildItem> systemProperties,
-            BuildProducer<GeneratedResourceBuildItem> generatedResourceBuildProducer,
-            HibernateOrmConfig hibernateOrmConfig,
-            List<DatabaseKindDialectBuildItem> dbKindMetadataBuildItems,
-            List<PersistenceXmlDescriptorBuildItem> persistenceXmlDescriptors,
-            Capabilities capabilities,
-            List<JdbcDataSourceBuildItem> jdbcDataSources) {
-        if (shouldCreateDynamicPersistenceUnit(dynamicBuildTimeConfig, capabilities, dataSourcesBuildTimeConfig,
-                persistenceXmlDescriptors)) {
-            // Create a dynamic embedding store mapping build item
-            JdbcDataSourceBuildItem jdbcDataSource = dynamicBuildTimeConfig.datasource()
-                    .map(dn -> jdbcDataSources.stream().filter(ds -> dn.equals(ds.getName()))
-                            .findFirst()
-                            .orElseThrow(() -> new ConfigurationException(
-                                    "Couldn't find datasource for LangChain4j Hibernate dynamic integration with name: " + dn)))
-                    .or(() -> jdbcDataSources.stream()
-                            .filter(i -> i.isDefault())
-                            .findFirst())
-                    .orElseThrow(() -> new ConfigurationException(
-                            "No datasource available for LangChain4j Hibernate dynamic integration"));
-            JaxbEntityMappingsImpl jaxbEntityMappings = new JaxbEntityMappingsImpl();
-            JaxbEntityImpl jaxbEntity = new JaxbEntityImpl();
-            JaxbTableImpl jaxbTable = new JaxbTableImpl();
-            jaxbTable.setName(dynamicBuildTimeConfig.table());
-            jaxbEntity.setClazz(EMBEDDING_ENTITY.toString());
-            jaxbEntity.setTable(jaxbTable);
-            jaxbEntityMappings.getEntities().add(jaxbEntity);
-            RecordableXmlMapping xmlMapping = new RecordableXmlMapping(
-                    jaxbEntityMappings,
-                    null,
-                    SourceType.FILE,
-                    "META-INF/langchain4j-hibernate-dynamic-mappings.xml");
-            Properties properties = new Properties();
-            properties.put(
-                    SchemaToolingSettings.JAKARTA_HBM2DDL_DATABASE_ACTION + ".orm",
-                    switch (dynamicBuildTimeConfig.schemaManagement().strategy()) {
-                        case DROP -> Action.DROP;
-                        case DROP_AND_CREATE -> Action.CREATE;
-                        case CREATE -> Action.CREATE_ONLY;
-                        case NONE -> Action.POPULATE;
-                        case UPDATE -> Action.UPDATE;
-                        case VALIDATE -> Action.VALIDATE;
-                    });
-            DatabaseKind databaseKind = switch (jdbcDataSource.getDbKind()) {
-                case "db2" -> DatabaseKind.DB2;
-                case "mariadb" -> DatabaseKind.MARIADB;
-                case "mssql" -> DatabaseKind.MSSQL;
-                case "mysql" -> DatabaseKind.MYSQL;
-                case "postgresql" -> DatabaseKind.POSTGRESQL;
-                case "oracle" -> DatabaseKind.ORACLE;
-                default -> null;
-            };
-            if (databaseKind == null) {
-                throw new ConfigurationException(
-                        "Unsupported database kind for Langchain4j Hibernate EmbeddingStore: " + jdbcDataSource.getDbKind());
-            }
-            final String setupSql = databaseKind.getSetupSql();
-            if (setupSql != null) {
-                properties.put(SchemaToolingSettings.JAKARTA_HBM2DDL_CREATE_SOURCE,
-                        org.hibernate.tool.schema.SourceType.SCRIPT_THEN_METADATA);
-                properties.put(SchemaToolingSettings.JAKARTA_HBM2DDL_CREATE_SCRIPT_SOURCE, CREATE_SCRIPT);
-                generatedResourceBuildProducer
-                        .produce(new GeneratedResourceBuildItem(CREATE_SCRIPT, setupSql.getBytes(StandardCharsets.UTF_8)));
-            }
-            final boolean index = dynamicBuildTimeConfig.createIndex();
-            final String importSqlContent = index
-                    ? databaseKind.createIndexDDL(dynamicBuildTimeConfig.distanceFunction(),
-                            dynamicBuildTimeConfig.indexType().orElse(null),
-                            dynamicBuildTimeConfig.table(), "embedding", dynamicBuildTimeConfig.indexOptions().orElse(null))
-                    : null;
-            // Always set this to avoid the default file "import.sql" to creep in
-            properties.put(SchemaToolingSettings.JAKARTA_HBM2DDL_LOAD_SCRIPT_SOURCE, LOAD_SCRIPT);
-            generatedResourceBuildProducer.produce(new GeneratedResourceBuildItem(LOAD_SCRIPT,
-                    (importSqlContent == null ? "" : importSqlContent).getBytes(StandardCharsets.UTF_8)));
+    private static String dynamicPersistenceUnitName(String storeName) {
+        // Prefixed so that a named store never collides with an application persistence unit of the same name
+        return storeName == null ? DEFAULT_DYNAMIC_PU_NAME : "<langchain4j-hibernate-dynamic-" + storeName + ">";
+    }
 
-            properties.put(DynamicEmbeddingStoreAdditionalMappingContributor.DIMENSION_CONFIGURATION,
-                    dynamicBuildTimeConfig.dimension().orElseThrow(() -> new ConfigurationException(
-                            "The config property quarkus.langchain4j.generic.dimension is required but it could not be found in any config source",
-                            Set.of("quarkus.langchain4j.generic.dimension"))));
-            properties.put(DynamicEmbeddingStoreAdditionalMappingContributor.TABLE_CONFIGURATION,
-                    dynamicBuildTimeConfig.table());
-            // Borrowed from HibernateOrmProcessor#collectDialectConfig
-            Optional<io.quarkus.datasource.common.runtime.DatabaseKind.SupportedDatabaseKind> supportedDatabaseKind = setDialectAndStorageEngine(
-                    DEFAULT_DYNAMIC_PU_NAME,
-                    Optional.of(jdbcDataSource.getDbKind()),
-                    Optional.empty(),
-                    Optional.empty(),
-                    hibernateOrmConfig.defaultPersistenceUnit().dialect(),
-                    dbKindMetadataBuildItems,
-                    properties::setProperty);
+    private static String configPrefix(String storeName) {
+        return storeName == null ? "quarkus.langchain4j.generic" : "quarkus.langchain4j.generic." + storeName;
+    }
 
-            if (io.quarkus.datasource.common.runtime.DatabaseKind.isPostgreSQL(jdbcDataSource.getDbKind())) {
-                // Workaround for https://hibernate.atlassian.net/browse/HHH-19063
-                reflectiveMethods.produce(new ReflectiveMethodBuildItem(
-                        "Accessed in org.hibernate.engine.jdbc.env.internal.DefaultSchemaNameResolver.determineAppropriateResolverDelegate",
-                        "org.postgresql.jdbc.PgConnection", "getSchema"));
-            }
+    private static Action schemaManagementAction(
+            HibernateGenericEmbeddingStoreBuildTimeConfig.HibernateGenerationStrategy strategy) {
+        return switch (strategy) {
+            case DROP -> Action.DROP;
+            case DROP_AND_CREATE -> Action.CREATE;
+            case CREATE -> Action.CREATE_ONLY;
+            case NONE -> Action.POPULATE;
+            case UPDATE -> Action.UPDATE;
+            case VALIDATE -> Action.VALIDATE;
+        };
+    }
 
-            serviceProviderBuildItem.produce(new ServiceProviderBuildItem(AdditionalMappingContributor.class.getName(),
-                    DynamicEmbeddingStoreAdditionalMappingContributor.class.getName()));
-            persistenceUnitDescriptors
-                    .produce(new PersistenceUnitDescriptorBuildItem(
-                            new QuarkusPersistenceUnitDescriptor(
-                                    DEFAULT_DYNAMIC_PU_NAME,
-                                    new HibernateOrmPersistenceUnitProviderHelper(),
-                                    PersistenceUnitTransactionType.JTA,
-                                    Collections.emptyList(),
-                                    Collections.emptyList(),
-                                    properties,
-                                    false),
-                            new RecordedConfig(
-                                    Optional.of(jdbcDataSource.getName()),
-                                    Optional.of(jdbcDataSource.getDbKind()),
-                                    supportedDatabaseKind.map(Enum::name),
-                                    jdbcDataSource.getDbVersion(),
-                                    jdbcDataSource.isDbVersionUserSpecified(),
-                                    Optional.empty(),
-                                    Set.of(),
-                                    MultiTenancyStrategy.NONE,
-                                    DatabaseOrmCompatibilityVersion.LATEST,
-                                    Collections.emptyMap()),
-                            List.of(xmlMapping),
-                            false, false));
-        }
+    private static String externalName(Action action) {
+        // Prefer the JPA name: "create" means something else for the JPA and the hbm2ddl parsers
+        return action.getExternalJpaName() != null ? action.getExternalJpaName() : action.getExternalHbm2ddlName();
     }
 
     private boolean isEmpty(HibernateGenericEmbeddingStoreBuildTimeConfig config) {
         return config.datasource().isEmpty()
                 && config.dimension().isEmpty();
+    }
+
+    @BuildStep
+    @Record(ExecutionTime.RUNTIME_INIT)
+    void produceDatabaseKindMappings(
+            HibernateEmbeddingStoreRecorder recorder,
+            BuildProducer<HibernateEmbeddingStoreDatabaseKindMappingBuildItem> databaseKindMappingProducer) {
+        for (String databaseKindName : List.of("db2", "mariadb", "mssql", "mysql", "postgresql", "oracle")) {
+            databaseKindMappingProducer.produce(new HibernateEmbeddingStoreDatabaseKindMappingBuildItem(
+                    databaseKindName, HibernateEmbeddingStoreRecorder.resolveDatabaseKind(databaseKindName),
+                    recorder.resolveDatabaseKindRuntimeValue(databaseKindName)));
+        }
     }
 
     @BuildStep
@@ -307,11 +315,13 @@ class HibernateEmbeddingStoreProcessor {
             BuildProducer<SyntheticBeanBuildItem> beanProducer,
             HibernateEmbeddingStoreRecorder recorder,
             List<PersistenceUnitDescriptorBuildItem> pus,
+            List<HibernateEmbeddingStoreDatabaseKindMappingBuildItem> databaseKindMappings,
             List<HibernateEmbeddingStoreMappingBuildItem> mappings,
             JpaModelIndexBuildItem indexBuildItem,
             JpaModelPersistenceUnitMappingBuildItem persistenceUnitMappingBuildItem) {
         for (HibernateEmbeddingStoreMappingBuildItem mapping : mappings) {
-            createBean(beanProducer, recorder, mapping, pus, indexBuildItem, persistenceUnitMappingBuildItem);
+            createBean(beanProducer, recorder, mapping, pus, databaseKindMappings, indexBuildItem,
+                    persistenceUnitMappingBuildItem);
         }
     }
 
@@ -320,6 +330,7 @@ class HibernateEmbeddingStoreProcessor {
             HibernateEmbeddingStoreRecorder recorder,
             HibernateEmbeddingStoreMappingBuildItem mappingBuildItem,
             List<PersistenceUnitDescriptorBuildItem> pus,
+            List<HibernateEmbeddingStoreDatabaseKindMappingBuildItem> databaseKindMappings,
             JpaModelIndexBuildItem indexBuildItem,
             JpaModelPersistenceUnitMappingBuildItem persistenceUnitMappingBuildItem) {
 
@@ -410,7 +421,10 @@ class HibernateEmbeddingStoreProcessor {
                         "Unable to find entity classes containing @Embedding annotation for configured HibernateEmbeddingStore");
                 case 1 -> entityClassInfos.get(0);
                 default -> throw new IllegalArgumentException(
-                        "Multiple entity classes containing @Embedding annotation found. Please explicitly configure quarkus.langchain4j.hibernate-orm.entity-name");
+                        "Multiple entity classes containing @Embedding annotation found. Please explicitly configure quarkus.langchain4j.hibernate-orm"
+                                + (mappingBuildItem.getEmbeddingStoreName() == null ? ""
+                                        : ("." + mappingBuildItem.getEmbeddingStoreName()))
+                                + ".entity-name");
             };
         }
 
@@ -491,6 +505,30 @@ class HibernateEmbeddingStoreProcessor {
                         ? localDistanceFunction
                         : DistanceFunction.COSINE;
 
+        final AnnotationInstance[] qualifiers;
+        if (mappingBuildItem.getEmbeddingStoreName() == null) {
+            qualifiers = new AnnotationInstance[0];
+        } else {
+            qualifiers = new AnnotationInstance[] {
+                    AnnotationInstance.builder(EmbeddingStoreName.class)
+                            .add("value", mappingBuildItem.getEmbeddingStoreName())
+                            .build()
+            };
+        }
+        HibernateEmbeddingStoreDatabaseKindMappingBuildItem databaseKindMapping;
+        if (mappingBuildItem.getDatabaseKind() == null) {
+            databaseKindMapping = resolveDatabaseKindMapping(databaseKindMappings, databaseKind);
+        } else {
+            databaseKindMapping = resolveDatabaseKindMapping(databaseKindMappings, mappingBuildItem.getDatabaseKind());
+            HibernateEmbeddingStoreDatabaseKindMappingBuildItem persistenceUnitMapping = resolveDatabaseKindMapping(
+                    databaseKindMappings, databaseKind);
+            if (databaseKindMapping.getDatabaseKind() != persistenceUnitMapping.getDatabaseKind()) {
+                throw new IllegalArgumentException("Database kind on persistence unit [" + databaseKind
+                        + "] is incompatible with database kind of JDBC datasource [" + mappingBuildItem.getDatabaseKind()
+                        + "]");
+            }
+        }
+
         beanProducer.produce(SyntheticBeanBuildItem
                 .configure(HIBERNATE_EMBEDDING_STORE)
                 .types(ClassType.create(HibernateEmbeddingStore.class),
@@ -502,20 +540,23 @@ class HibernateEmbeddingStoreProcessor {
                 .unremovable()
                 .scope(ApplicationScoped.class)
                 .createWith(recorder.embeddingStoreFunction(
-                        databaseKind,
+                        databaseKindMapping.getDatabaseKindRuntimeValue(),
                         entityName,
                         embeddingAttributeName,
                         embeddedTextAttributeName,
                         unmappedMetadataAttributeName,
                         metadataAttributeNames,
                         "<default>".equals(persistenceUnitName) ? null : persistenceUnitName,
-                        distanceFunction))
+                        distanceFunction,
+                        mappingBuildItem.getQueryHints()))
                 .addInjectionPoint(ClassType.create(DotName.createSimple(EntityManagerFactory.class)),
                         entityManagerFactoryQualifier)
+                .qualifiers(qualifiers)
                 .done());
 
-        DatabaseKind langchain4jDatabaseKind = HibernateEmbeddingStoreRecorder.langchain4jDatabaseKind(databaseKind);
-        if (!DEFAULT_DYNAMIC_PU_NAME.equals(persistenceUnitName)
+        DatabaseKind langchain4jDatabaseKind = databaseKindMapping.getDatabaseKind();
+        // EmbeddingStores for a persistence unit (when databaseKind is null) should run the setup SQL for convenience
+        if (mappingBuildItem.getDatabaseKind() == null
                 && langchain4jDatabaseKind != null && langchain4jDatabaseKind.getSetupSql() != null) {
             AnnotationInstance datasourceQualifier = persistenceUnitDescriptor.getConfig().getDataSource()
                     .filter(dn -> !"<default>".equals(dn))
@@ -532,6 +573,20 @@ class HibernateEmbeddingStoreProcessor {
                     .qualifiers(datasourceQualifier)
                     .done());
         }
+    }
+
+    private HibernateEmbeddingStoreDatabaseKindMappingBuildItem resolveDatabaseKindMapping(
+            List<HibernateEmbeddingStoreDatabaseKindMappingBuildItem> databaseKindMappings,
+            String databaseKind) {
+        for (HibernateEmbeddingStoreDatabaseKindMappingBuildItem databaseKindMapping : databaseKindMappings) {
+            if (databaseKind.equals(databaseKindMapping.getDatabaseKindName())) {
+                return databaseKindMapping;
+            }
+        }
+
+        throw new IllegalArgumentException(
+                "Unsupported database kind for Langchain4j Hibernate EmbeddingStore: " + databaseKind
+                        + ". Available kinds are: " + databaseKindMappings);
     }
 
     private static List<ClassInfo> getEntityClassInfos(JpaModelIndexBuildItem indexBuildItem) {
