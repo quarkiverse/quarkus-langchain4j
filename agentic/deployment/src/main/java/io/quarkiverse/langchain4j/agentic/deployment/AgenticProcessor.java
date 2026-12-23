@@ -327,6 +327,7 @@ public class AgenticProcessor {
         validateContentRetrieverSupplier(iface);
         validateErrorHandler(iface, index);
         validateExitCondition(iface);
+        validateHallucinatedToolNameStrategySupplier(item, index);
         validateHumanInTheLoop(iface);
         validateMcpClientSupplier(iface);
         validateMcpToolBox(item);
@@ -627,6 +628,36 @@ public class AgenticProcessor {
                     index);
             validateAllowedReturnTypes(method, Set.of(AgenticLangChain4jDotNames.ERROR_RECOVERY_RESULT), annotationToValidate);
         }
+    }
+
+    private void validateHallucinatedToolNameStrategySupplier(DetectedAiAgentBuildItem item, IndexView index) {
+        ClassInfo iface = item.getIface();
+        DotName annotationToValidate = AgenticLangChain4jDotNames.HALLUCINATED_TOOL_NAME_STRATEGY_SUPPLIER;
+        for (AnnotationInstance instance : iface.annotations(annotationToValidate)) {
+            MethodInfo method = instance.target().asMethod();
+            validateHelperMethod(iface, method, annotationToValidate);
+            validateRequiredParameterTypes(method, List.of(AgenticLangChain4jDotNames.TOOL_EXECUTION_REQUEST),
+                    annotationToValidate, index);
+            validateAllowedReturnTypes(method, Set.of(AgenticLangChain4jDotNames.TOOL_EXECUTION_RESULT_MESSAGE),
+                    annotationToValidate);
+            if (!isAiAgent(item)) {
+                throw new IllegalConfigurationException(("Agent '%s' declares a method annotated with @%s, which applies "
+                        + "only to an AI agent: declare it on the AI sub-agents that need it").formatted(iface.name(),
+                                annotationToValidate.withoutPackagePrefix()));
+            }
+        }
+    }
+
+    private static boolean isAiAgent(DetectedAiAgentBuildItem item) {
+        if (item.getDecisionAgent() != null) {
+            return false;
+        }
+        for (MethodInfo method : item.getAgenticMethods()) {
+            if (method.hasDeclaredAnnotation(AgenticLangChain4jDotNames.AGENT)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void validateExitCondition(ClassInfo iface) {
@@ -2300,6 +2331,8 @@ public class AgenticProcessor {
         checkRegisterAiServiceConflict(agentType, registerAiService, "tools", AgenticLangChain4jDotNames.TOOL_SUPPLIER);
         checkRegisterAiServiceConflict(agentType, registerAiService, "toolProviderSupplier",
                 AgenticLangChain4jDotNames.TOOL_PROVIDER_SUPPLIER);
+        checkRegisterAiServiceConflict(agentType, registerAiService, "toolHallucinationStrategy",
+                AgenticLangChain4jDotNames.HALLUCINATED_TOOL_NAME_STRATEGY_SUPPLIER);
         checkRegisterAiServiceConflict(agentType, registerAiService, "chatMemoryProviderSupplier",
                 AgenticLangChain4jDotNames.CHAT_MEMORY_PROVIDER_SUPPLIER, AgenticLangChain4jDotNames.CHAT_MEMORY_SUPPLIER);
         checkRegisterAiServiceConflict(agentType, registerAiService, "retrievalAugmentor",

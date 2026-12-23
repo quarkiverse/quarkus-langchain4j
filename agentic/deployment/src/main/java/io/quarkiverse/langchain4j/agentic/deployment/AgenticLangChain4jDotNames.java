@@ -7,6 +7,7 @@ import java.util.function.Supplier;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.jboss.jandex.DotName;
 
+import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agentic.Agent;
 import dev.langchain4j.agentic.agent.ErrorContext;
 import dev.langchain4j.agentic.agent.ErrorRecoveryResult;
@@ -20,6 +21,7 @@ import dev.langchain4j.agentic.declarative.ConditionalAgent;
 import dev.langchain4j.agentic.declarative.ContentRetrieverSupplier;
 import dev.langchain4j.agentic.declarative.ErrorHandler;
 import dev.langchain4j.agentic.declarative.ExitCondition;
+import dev.langchain4j.agentic.declarative.HallucinatedToolNameStrategySupplier;
 import dev.langchain4j.agentic.declarative.HumanInTheLoop;
 import dev.langchain4j.agentic.declarative.LoopAgent;
 import dev.langchain4j.agentic.declarative.Output;
@@ -36,6 +38,7 @@ import dev.langchain4j.agentic.declarative.ToolsSupplier;
 import dev.langchain4j.agentic.observability.AgentListener;
 import dev.langchain4j.agentic.scope.AgenticScope;
 import dev.langchain4j.agentic.scope.ResultWithAgenticScope;
+import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.invocation.InvocationParameters;
 import dev.langchain4j.service.MemoryId;
 import io.quarkus.arc.processor.DotNames;
@@ -102,6 +105,10 @@ public final class AgenticLangChain4jDotNames {
             .createSimple(ToolsSupplier.class.getName());
     public static final DotName TOOL_SEARCH_STRATEGY_SUPPLIER = DotName
             .createSimple(ToolSearchStrategySupplier.class);
+    public static final DotName HALLUCINATED_TOOL_NAME_STRATEGY_SUPPLIER = DotName
+            .createSimple(HallucinatedToolNameStrategySupplier.class);
+    public static final DotName TOOL_EXECUTION_REQUEST = DotName.createSimple(ToolExecutionRequest.class);
+    public static final DotName TOOL_EXECUTION_RESULT_MESSAGE = DotName.createSimple(ToolExecutionResultMessage.class);
     public static final DotName STREAMING_CHAT_MODEL_SUPPLIER = DotName
             .createSimple(AGENTIC_PACKAGE + ".StreamingChatModelSupplier");
     public static final DotName SYSTEM_MESSAGE_PROVIDER_SUPPLIER = DotName
@@ -129,7 +136,7 @@ public final class AgenticLangChain4jDotNames {
             // suppliers
             CHAT_MODEL_SUPPLIER, STREAMING_CHAT_MODEL_SUPPLIER, CHAT_MEMORY_SUPPLIER, CHAT_MEMORY_PROVIDER_SUPPLIER,
             CONTENT_RETRIEVER_SUPPLIER, RETRIEVAL_AUGMENTER_SUPPLIER, TOOL_SUPPLIER, TOOL_PROVIDER_SUPPLIER,
-            TOOL_SEARCH_STRATEGY_SUPPLIER,
+            TOOL_SEARCH_STRATEGY_SUPPLIER, HALLUCINATED_TOOL_NAME_STRATEGY_SUPPLIER,
             AGENT_LISTENER_SUPPLIER, SYSTEM_MESSAGE_PROVIDER_SUPPLIER, USER_MESSAGE_PROVIDER_SUPPLIER,
             MCP_CLIENT_SUPPLIER, PLANNER_SUPPLIER, A2A_SERVER_URL_SUPPLIER, PARALLEL_EXECUTOR, DECISION_MODEL_SUPPLIER,
             DECISION_THRESHOLD_SUPPLIER,
