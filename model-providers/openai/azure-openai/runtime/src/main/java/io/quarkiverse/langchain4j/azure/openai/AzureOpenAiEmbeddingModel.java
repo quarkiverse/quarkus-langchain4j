@@ -11,11 +11,17 @@ import java.net.Proxy;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 import dev.langchain4j.data.embedding.Embedding;
 import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.model.TokenCountEstimator;
 import dev.langchain4j.model.embedding.EmbeddingModel;
+import dev.langchain4j.model.embedding.request.EmbeddingInput;
+import dev.langchain4j.model.embedding.request.EmbeddingParameter;
+import dev.langchain4j.model.embedding.request.EmbeddingRequestParameters;
+import dev.langchain4j.model.embedding.response.EmbeddingResponseMetadata;
+import dev.langchain4j.model.openai.OpenAiEmbeddingRequestParameters;
 import dev.langchain4j.model.openai.internal.OpenAiClient;
 import dev.langchain4j.model.openai.internal.embedding.EmbeddingRequest;
 import dev.langchain4j.model.openai.internal.embedding.EmbeddingResponse;
@@ -48,6 +54,7 @@ public class AzureOpenAiEmbeddingModel implements EmbeddingModel {
     private final Integer maxRetries;
     private final TokenCountEstimator tokenizer;
     private final String requestModel;
+    private final String user;
 
     public AzureOpenAiEmbeddingModel(String endpoint,
             String apiVersion,
@@ -76,6 +83,23 @@ public class AzureOpenAiEmbeddingModel implements EmbeddingModel {
             Boolean logResponses,
             String configName,
             String modelName) {
+        this(endpoint, apiVersion, apiKey, adToken, tokenizer, timeout, maxRetries, proxy, logRequests, logResponses,
+                configName, modelName, null);
+    }
+
+    public AzureOpenAiEmbeddingModel(String endpoint,
+            String apiVersion,
+            String apiKey,
+            String adToken,
+            TokenCountEstimator tokenizer,
+            Duration timeout,
+            Integer maxRetries,
+            Proxy proxy,
+            Boolean logRequests,
+            Boolean logResponses,
+            String configName,
+            String modelName,
+            String user) {
 
         // v1 endpoints are not versioned and have no deployment in the URL, so the deployment is selected through the model
         this.requestModel = apiVersion == null ? modelName : null;
@@ -101,6 +125,7 @@ public class AzureOpenAiEmbeddingModel implements EmbeddingModel {
                 .build();
         this.maxRetries = getOrDefault(maxRetries, 3);
         this.tokenizer = tokenizer;
+        this.user = user;
     }
 
     /**
@@ -118,10 +143,46 @@ public class AzureOpenAiEmbeddingModel implements EmbeddingModel {
                 .map(TextSegment::text)
                 .collect(toList());
 
-        return embedTexts(texts);
+        return embedTexts(texts, user);
     }
 
-    private Response<List<Embedding>> embedTexts(List<String> texts) {
+    @Override
+    public Set<EmbeddingParameter<?>> supportedParameters() {
+        return Set.of(OpenAiEmbeddingRequestParameters.USER);
+    }
+
+    @Override
+    public EmbeddingRequestParameters defaultRequestParameters() {
+        return OpenAiEmbeddingRequestParameters.builder()
+                .user(user)
+                .build();
+    }
+
+    /**
+     * Embeds the inputs of the request. The request's {@code user}, which defaults to the configured
+     * {@code embedding-model.user}, is sent with every batch.
+     */
+    @Override
+    public dev.langchain4j.model.embedding.response.EmbeddingResponse doEmbed(
+            dev.langchain4j.model.embedding.request.EmbeddingRequest request) {
+
+        List<String> texts = request.inputs().stream()
+                .map(EmbeddingInput::text)
+                .collect(toList());
+
+        Response<List<Embedding>> response = embedTexts(texts,
+                request.parameters().parameter(OpenAiEmbeddingRequestParameters.USER));
+
+        return dev.langchain4j.model.embedding.response.EmbeddingResponse.builder()
+                .embeddings(response.content())
+                .metadata(EmbeddingResponseMetadata.builder()
+                        .modelName(modelName())
+                        .tokenUsage(response.tokenUsage())
+                        .build())
+                .build();
+    }
+
+    private Response<List<Embedding>> embedTexts(List<String> texts, String user) {
 
         List<Embedding> embeddings = new ArrayList<>();
 
@@ -133,6 +194,7 @@ public class AzureOpenAiEmbeddingModel implements EmbeddingModel {
             EmbeddingRequest request = EmbeddingRequest.builder()
                     .model(requestModel)
                     .input(batch)
+                    .user(user)
                     .build();
 
             EmbeddingResponse response = withRetry(() -> client.embedding(request).execute(), maxRetries);
@@ -167,6 +229,7 @@ public class AzureOpenAiEmbeddingModel implements EmbeddingModel {
         private String adToken;
         private String configName;
         private String modelName;
+        private String user;
 
         /**
          * Sets the Azure OpenAI endpoint. This is a mandatory parameter.
@@ -254,6 +317,17 @@ public class AzureOpenAiEmbeddingModel implements EmbeddingModel {
             return this;
         }
 
+        /**
+         * Sets the unique identifier representing the end-user, sent as the request's {@code user}.
+         *
+         * @param user The end-user identifier.
+         * @return builder
+         */
+        public Builder user(String user) {
+            this.user = user;
+            return this;
+        }
+
         public AzureOpenAiEmbeddingModel build() {
             return new AzureOpenAiEmbeddingModel(endpoint,
                     apiVersion,
@@ -266,7 +340,8 @@ public class AzureOpenAiEmbeddingModel implements EmbeddingModel {
                     logRequests,
                     logResponses,
                     configName,
-                    modelName);
+                    modelName,
+                    user);
         }
     }
 }
