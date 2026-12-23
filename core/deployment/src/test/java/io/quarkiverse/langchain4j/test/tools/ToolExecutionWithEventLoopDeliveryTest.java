@@ -2,9 +2,11 @@ package io.quarkiverse.langchain4j.test.tools;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -19,6 +21,7 @@ import org.jboss.shrinkwrap.api.spec.JavaArchive;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 
+import dev.langchain4j.agent.tool.CompensateFor;
 import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
@@ -195,6 +198,28 @@ public class ToolExecutionWithEventLoopDeliveryTest {
     }
 
     /**
+     * A compensating method may block, and it runs on the thread that executed the tool whose failure it follows.
+     */
+    @Test
+    @ActivateRequestContext
+    void compensableNonBlockingToolRunsOnWorkerThreadWithTokenStream() throws Exception {
+        String uuid = UUID.randomUUID().toString();
+        CompensableNonBlockingTool tool = new CompensableNonBlockingTool();
+        ClassLevelToolsAiService programmaticAiService = AiServices.builder(ClassLevelToolsAiService.class)
+                .streamingChatModel(new EventLoopDeliveringChatModel())
+                .chatMemoryProvider(new MyMemoryProviderSupplier().get())
+                .tools(tool)
+                .compensateOnToolErrors(true)
+                .build();
+
+        assertRunsOnWorkerThread(collect(programmaticAiService.chat(uuid, uuid)));
+
+        // rolled back in both rounds, each time by the tool that fails
+        assertThat(tool.compensatedOn).hasSize(2);
+        assertThat(String.join(", ", tool.compensatedOn)).contains("executor-thread-").doesNotContain("eventloop");
+    }
+
+    /**
      * When the invocation starts on a duplicated context, as it does for an HTTP request, the model responses are
      * delivered on that context, and the tools must run on it too, so that they see its request scope and context locals.
      */
@@ -320,6 +345,28 @@ public class ToolExecutionWithEventLoopDeliveryTest {
         @NonBlocking
         public String hiNonBlocking(String m) {
             return executedOn(m);
+        }
+    }
+
+    public static class CompensableNonBlockingTool {
+
+        final List<String> compensatedOn = new CopyOnWriteArrayList<>();
+
+        @Tool
+        @NonBlocking
+        public String reserve(String m) {
+            return executedOn(m);
+        }
+
+        @CompensateFor("reserve")
+        public void cancel(String m) {
+            compensatedOn.add(Thread.currentThread().getName());
+        }
+
+        @Tool
+        @NonBlocking
+        public String charge(String m) {
+            throw new IllegalStateException("card declined");
         }
     }
 
