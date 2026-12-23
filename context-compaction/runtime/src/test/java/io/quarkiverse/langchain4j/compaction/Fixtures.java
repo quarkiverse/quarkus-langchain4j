@@ -48,6 +48,21 @@ public final class Fixtures {
         return ToolExecutionRequest.builder().id(id).name(name).arguments(args).build();
     }
 
+    /**
+     * A strategy that compacts nothing and adds a pinned message after the system messages.
+     */
+    public static CompactionStrategy pinning(String text) {
+        return new CompactionStrategy() {
+            @Override
+            public List<ChatMessage> compact(Conversation conversation, CompactionContext context) {
+                List<Conversation.Segment> segments = new ArrayList<>();
+                segments.add(new Conversation.Segment(Conversation.Kind.SUMMARY, List.of(CompactionMessages.pinned(text))));
+                segments.addAll(conversation.segments());
+                return conversation.assemble(segments);
+            }
+        };
+    }
+
     public static TestContext context(int contextWindow) {
         return context(new TokenBudget(contextWindow, 0, 1.0, 1.0));
     }
