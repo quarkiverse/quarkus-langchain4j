@@ -309,6 +309,9 @@ public class MyCustomToolProvider implements ToolProvider {
 }
 ----
 
+A `ToolProvider` can also guard its tools, with the `toolInputGuardrails(...)` and `toolOutputGuardrails(...)` methods of the `AiServiceTool` builder.
+They take the LangChain4j guardrails of the `dev.langchain4j.guardrail` package, not the ones described in xref:tool-guardrails.adoc[Tool Guardrails].
+
 By default, a `ToolProvider` is called once, at the beginning of each AI service invocation.
 If the tools to provide depend on how the conversation unfolds during the invocation (for example on the results of the tools executed so far), override `isDynamic()` to return `true`.
 A dynamic provider is called before each LLM call of the invocation, and `request.messages()` contains the messages about to be sent to the LLM.
