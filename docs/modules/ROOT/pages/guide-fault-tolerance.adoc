@@ -34,7 +34,43 @@ include::{examples-dir}/io/quarkiverse/langchain4j/samples/AiServiceWithFaultTol
 
 NOTE: Use `@Timeout` carefully when using tools or multi-step function calls, as those may require more time to complete due to multiple background interactions with your application's tools or services.
 
-CAUTION: Use `@Retry` (and `@CircuitBreaker`) carefully when your AI service registers tools. Retrying the whole method call restarts the entire agent loop, so tool side effects that already completed (charges, emails, writes) may be executed again. Tools are expected to be idempotent — make sure your tool implementations tolerate being invoked multiple times for a single logical operation.
+CAUTION: Use `@Retry` (and `@CircuitBreaker`) carefully when your AI service registers tools. Retrying the whole method call restarts the entire agent loop, so tool side effects that already completed (charges, emails, writes) may be executed again. Tools are expected to be idempotent — make sure your tool implementations tolerate being invoked multiple times for a single logical operation, or retry only the failed model call as shown in <<retry-model-call>>.
+
+[[retry-model-call]]
+== Retrying only the failed model call
+
+When an AI service uses tools, you can retry each model request instead of the whole method.
+Put `@Retry` on `chat(ChatRequest)` of your own `ChatModel` bean and hand that bean to the AI service with `chatLanguageModelSupplier`.
+The tool loop calls `chat(ChatRequest)` once per round, so a failed request (for example a 429 or a timeout) is sent again with the tool results it already had, and tools that already ran are not run again.
+
+[source,java]
+----
+include::{examples-dir}/io/quarkiverse/langchain4j/samples/RetryingChatModel.java[]
+----
+<1> `@Typed` keeps this bean out of `ChatModel` injection points, so it does not clash with the configured model.
+<2> The model configured in `application.properties`.
+<3> Each attempt re-sends the same `ChatRequest`.
+
+[source,java]
+----
+include::{examples-dir}/io/quarkiverse/langchain4j/samples/RetryingChatModelSupplier.java[]
+----
+<1> Fault tolerance interceptors only apply to CDI beans, so get the bean from CDI rather than creating it with `new`.
+
+[source,java]
+----
+include::{examples-dir}/io/quarkiverse/langchain4j/samples/AiServiceWithModelCallRetry.java[]
+----
+<1> No `@Retry` here: retrying this method would run the tool loop, and the tools, again.
+
+The same applies to `@Timeout` and `@CircuitBreaker` on that method: they act on one model request, not on the whole AI service call.
+
+[WARNING]
+====
+This does not work for streaming.
+Streaming models report failures to the `StreamingChatResponseHandler` instead of throwing, so `@Retry` on a `StreamingChatModel` method never sees them and the error reaches the caller.
+For streaming AI services, keep tools idempotent or handle the failure in your application.
+====
 
 == Example: Handling Disabled Integrations
 
