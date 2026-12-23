@@ -22,6 +22,7 @@ import org.jboss.shrinkwrap.api.spec.JavaArchive;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 
+import io.quarkiverse.langchain4j.agentic.devmode.AgenticDevUiApp.CheckpointedDesk;
 import io.quarkiverse.langchain4j.agentic.devmode.AgenticDevUiApp.MonitoredDesk;
 import io.quarkiverse.langchain4j.agentic.devmode.AgenticDevUiApp.RetryingDesk;
 import io.quarkiverse.langchain4j.agentic.devmode.AgenticDevUiApp.StoryWorkflow;
@@ -62,7 +63,7 @@ public class AgenticDevUiJsonRpcTest extends DevUIJsonRPCTest {
         for (JsonNode root : roots) {
             names.add(root.get("typeName").asText());
         }
-        assertThat(names).containsExactly("MonitoredDesk", "RetryingDesk", "ScopedDesk", "StoryWorkflow");
+        assertThat(names).containsExactly("CheckpointedDesk", "MonitoredDesk", "RetryingDesk", "ScopedDesk", "StoryWorkflow");
     }
 
     @Test
@@ -258,6 +259,93 @@ public class AgenticDevUiJsonRpcTest extends DevUIJsonRPCTest {
         }
         assertThat(attempts).containsExactly(false, true);
         assertThat(devMode.getLogRecords()).isEmpty();
+    }
+
+    @Test
+    void rollbackToACheckpointResumesFromIt() throws Exception {
+        invoke(CheckpointedDesk.class, "count", "{\"session\":\"rolled-back\",\"topic\":\"dragons\"}", true);
+        JsonNode draft = checkpointOf("rolled-back", "draft");
+        assertThat(checkpointOf("rolled-back", "checkLength").get("current").asBoolean()).isTrue();
+
+        JsonNode response = rollback(CheckpointedDesk.class.getName(), "rolled-back", draft.get("id").asLong());
+
+        assertThat(response.get("success").asBoolean()).as(response.toString()).isTrue();
+        assertThat(checkpointOf("rolled-back", "draft").get("current").asBoolean()).isTrue();
+        assertThat(checkpointOf("rolled-back", "checkLength").get("current").asBoolean()).isFalse();
+        JsonNode checkpoints = checkpoints("rolled-back");
+        JsonNode last = checkpoints.get(checkpoints.size() - 1);
+        assertThat(last.get("event").asText()).isEqualTo("ROLLED_BACK");
+        assertThat(last.get("sourceId").asLong()).isEqualTo(draft.get("id").asLong());
+
+        invoke(CheckpointedDesk.class, "count", "{\"session\":\"rolled-back\",\"topic\":\"dragons\"}", true);
+        List<String> agents = new ArrayList<>();
+        for (JsonNode checkpoint : checkpoints("rolled-back")) {
+            if ("AGENT_COMPLETED".equals(checkpoint.get("event").asText())) {
+                agents.add(checkpoint.get("agentName").asText());
+            }
+        }
+        assertThat(agents).containsExactly("draft", "checkLength", "checkLength");
+    }
+
+    @Test
+    void forkOfACheckpointIsANewScope() throws Exception {
+        invoke(CheckpointedDesk.class, "count", "{\"session\":\"origin\",\"topic\":\"dragons\"}", true);
+        int originSize = checkpoints("origin").size();
+        long draftId = checkpointOf("origin", "draft").get("id").asLong();
+
+        assertThat(fork("origin", draftId, "the-fork").get("success").asBoolean()).isTrue();
+
+        JsonNode forked = checkpoints("the-fork").get(0);
+        assertThat(forked.get("event").asText()).isEqualTo("FORKED");
+        assertThat(forked.get("sourceMemoryId").asText()).isEqualTo("origin");
+        assertThat(checkpoints("origin").size()).isEqualTo(originSize);
+        assertThat(fork("origin", draftId, "the-fork").get("success").asBoolean()).isFalse();
+        assertThat(fork("origin", draftId, " ").get("error").asText()).contains("must not be blank");
+    }
+
+    @Test
+    void rollbackOfAnUnknownRootOrScopeIsRefused() throws Exception {
+        invoke(CheckpointedDesk.class, "count", "{\"session\":\"known\",\"topic\":\"dragons\"}", true);
+
+        assertThat(rollback("com.acme.Gone", "known", 1).get("error").asText()).contains("No scope in memory");
+        assertThat(rollback(CheckpointedDesk.class.getName(), "unknown", 1).get("error").asText())
+                .contains("No scope in memory");
+        assertThat(rollback(CheckpointedDesk.class.getName(), "known", 999).get("success").asBoolean()).isFalse();
+    }
+
+    @Test
+    void rootWithoutACheckpointStoreHasNoCheckpoints() throws Exception {
+        JsonNode result = executeJsonRPCMethod("getCheckpoints", Map.of("index", rootIndex("MonitoredDesk")));
+        assertThat(result.get("keepsCheckpoints").asBoolean()).isFalse();
+    }
+
+    private JsonNode rollback(String rootKey, String memoryId, long checkpointId) throws Exception {
+        return executeJsonRPCMethod("rollbackToCheckpoint",
+                Map.of("rootKey", rootKey, "memoryId", memoryId, "checkpointId", checkpointId));
+    }
+
+    private JsonNode fork(String memoryId, long checkpointId, String newMemoryId) throws Exception {
+        return executeJsonRPCMethod("forkCheckpoint", Map.of("rootKey", CheckpointedDesk.class.getName(),
+                "memoryId", memoryId, "checkpointId", checkpointId, "newMemoryId", newMemoryId));
+    }
+
+    private JsonNode checkpoints(String memoryId) throws Exception {
+        JsonNode result = executeJsonRPCMethod("getCheckpoints", Map.of("index", rootIndex("CheckpointedDesk")));
+        for (JsonNode scope : result.get("scopes")) {
+            if (memoryId.equals(scope.get("memoryId").asText())) {
+                return scope.get("checkpoints");
+            }
+        }
+        throw new AssertionError("Scope not found: " + memoryId + " in " + result);
+    }
+
+    private JsonNode checkpointOf(String memoryId, String agentName) throws Exception {
+        for (JsonNode checkpoint : checkpoints(memoryId)) {
+            if (agentName.equals(checkpoint.path("agentName").asText())) {
+                return checkpoint;
+            }
+        }
+        throw new AssertionError("No checkpoint of " + agentName + " for " + memoryId);
     }
 
     private void invoke(Class<?> agent, String method, String inputJson, boolean expectSuccess) throws Exception {

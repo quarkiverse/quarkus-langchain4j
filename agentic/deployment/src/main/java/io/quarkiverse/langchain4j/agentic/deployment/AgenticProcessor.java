@@ -320,6 +320,7 @@ public class AgenticProcessor {
         validateA2AServerUrlSupplier(iface, index);
         validateActivationCondition(iface, index);
         validateAgentListenerSupplier(iface);
+        validateAgenticScopeStoreSupplier(item);
         validateBeforeCall(iface, index);
         validateChatMemoryProviderSupplier(iface, index);
         validateChatMemorySupplier(iface);
@@ -533,6 +534,34 @@ public class AgenticProcessor {
             validateHelperMethod(iface, method, annotationToValidate);
             validateAllowedReturnTypes(method, Set.of(AgenticLangChain4jDotNames.AGENT_LISTENER), annotationToValidate);
         }
+    }
+
+    private void validateAgenticScopeStoreSupplier(DetectedAiAgentBuildItem item) {
+        ClassInfo iface = item.getIface();
+        DotName annotationToValidate = AgenticLangChain4jDotNames.AGENTIC_SCOPE_STORE_SUPPLIER;
+        for (AnnotationInstance instance : iface.annotations(annotationToValidate)) {
+            MethodInfo method = instance.target().asMethod();
+            validateHelperMethod(iface, method, annotationToValidate);
+            validateAllowedReturnTypes(method, Set.of(AgenticLangChain4jDotNames.AGENTIC_SCOPE_STORE),
+                    annotationToValidate);
+            if (!orchestratesSubAgents(item)) {
+                throw new IllegalConfigurationException(("Agent '%s' declares a method annotated with @%s, but it "
+                        + "orchestrates no sub-agents: declare the store on the root workflow, supervisor or planner "
+                        + "agent of the agentic system").formatted(iface.name(),
+                                annotationToValidate.withoutPackagePrefix()));
+            }
+        }
+    }
+
+    private static boolean orchestratesSubAgents(DetectedAiAgentBuildItem item) {
+        for (MethodInfo method : item.getAgenticMethods()) {
+            for (DotName annotation : AgenticLangChain4jDotNames.AGENT_ANNOTATIONS_WITH_SUB_AGENTS) {
+                if (method.hasDeclaredAnnotation(annotation)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private void validateBeforeCall(ClassInfo iface, IndexView index) {
@@ -877,7 +906,7 @@ public class AgenticProcessor {
         }
         Set<String> classNames = new HashSet<>();
         for (ClassInfo agentType : agentTypes) {
-            if (!declaresAgentListenerSupplier(agentType, index)) {
+            if (!declaresSupplier(AgenticLangChain4jDotNames.AGENT_LISTENER_SUPPLIER, agentType, index)) {
                 classNames.add(agentType.name().toString());
             }
         }
@@ -891,12 +920,12 @@ public class AgenticProcessor {
     }
 
     /**
-     * Whether langchain4j-agentic finds an {@code @AgentListenerSupplier} method on the given agent type: a public
+     * Whether langchain4j-agentic finds a method with the given supplier annotation on the given agent type: a public
      * static method, or an instance method that is not private, of the type, its superclasses or its interfaces.
      */
-    private static boolean declaresAgentListenerSupplier(ClassInfo agentType, IndexView index) {
+    private static boolean declaresSupplier(DotName supplierAnnotation, ClassInfo agentType, IndexView index) {
         for (ClassInfo type : ValidationUtil.typeHierarchy(agentType, index)) {
-            for (AnnotationInstance instance : type.annotations(AgenticLangChain4jDotNames.AGENT_LISTENER_SUPPLIER)) {
+            for (AnnotationInstance instance : type.annotations(supplierAnnotation)) {
                 if (instance.target().kind() != AnnotationTarget.Kind.METHOD) {
                     continue;
                 }
@@ -994,6 +1023,20 @@ public class AgenticProcessor {
             }
         }
         recorder.setAgentsWithMcpToolBox(agentsWithMcpToolBox);
+    }
+
+    @BuildStep
+    @Record(ExecutionTime.STATIC_INIT)
+    void agenticScopeStoreSupplierSupport(List<DetectedAiAgentBuildItem> agents, CombinedIndexBuildItem indexBuildItem,
+            AgenticRecorder recorder) {
+        Set<String> agentsWithScopeStoreSupplier = new HashSet<>();
+        for (DetectedAiAgentBuildItem agent : agents) {
+            if (declaresSupplier(AgenticLangChain4jDotNames.AGENTIC_SCOPE_STORE_SUPPLIER, agent.getIface(),
+                    indexBuildItem.getIndex())) {
+                agentsWithScopeStoreSupplier.add(agent.getIface().name().toString());
+            }
+        }
+        recorder.setAgentsWithScopeStoreSupplier(agentsWithScopeStoreSupplier);
     }
 
     @BuildStep
@@ -1131,7 +1174,7 @@ public class AgenticProcessor {
             BuildProducer<ValidationErrorBuildItem> validationErrors) {
         BeanResolver beanResolver = validationPhase.getBeanResolver();
         // without a qualifier the resolver returns the beans with any of them, unlike an injection point
-        Set<BeanInfo> stores = beanResolver.resolveBeans(ClassType.create(DotName.createSimple(AgenticScopeStore.class)),
+        Set<BeanInfo> stores = beanResolver.resolveBeans(ClassType.create(AgenticLangChain4jDotNames.AGENTIC_SCOPE_STORE),
                 AnnotationInstance.builder(Default.class).build());
         if (stores.size() < 2) {
             return;
@@ -1430,7 +1473,7 @@ public class AgenticProcessor {
 
             // the AgenticScopeStore bean, if any, is set on the orchestrating agents of the system
             beanConfigurator.addInjectionPoint(ParameterizedType.create(DotNames.CDI_INSTANCE,
-                    new Type[] { ClassType.create(DotName.createSimple(AgenticScopeStore.class)) }, null));
+                    new Type[] { ClassType.create(AgenticLangChain4jDotNames.AGENTIC_SCOPE_STORE) }, null));
 
             if (!isLeafAgent(detectedAiAgentBuildItem)) {
                 // The workflow owns the dependent leaves obtained through this injection point.
