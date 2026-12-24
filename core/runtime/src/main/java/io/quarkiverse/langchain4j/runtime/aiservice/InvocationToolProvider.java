@@ -2,7 +2,6 @@ package io.quarkiverse.langchain4j.runtime.aiservice;
 
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 import dev.langchain4j.agent.tool.ReturnBehavior;
 import dev.langchain4j.data.message.UserMessage;
@@ -24,20 +23,20 @@ final class InvocationToolProvider implements ToolProvider {
     private final UserMessage userMessage;
     private final List<String> mcpClientNames;
     private final Map<String, ReturnBehavior> toolReturnBehaviors;
-    private final AtomicBoolean cancelled;
+    private final InvocationCancellation cancellation;
 
     /**
      * @param toolReturnBehaviors the return behaviours of the tools of the invocation, to which the ones of the tools
      *        that the provider returns are added: the tool loop keeps them to itself
-     * @param cancelled set when the invocation is cancelled, or {@code null} if it cannot be cancelled
+     * @param cancellation the cancellation of the invocation, or {@code null} if it cannot be cancelled
      */
     InvocationToolProvider(ToolProvider delegate, UserMessage userMessage, List<String> mcpClientNames,
-            Map<String, ReturnBehavior> toolReturnBehaviors, AtomicBoolean cancelled) {
+            Map<String, ReturnBehavior> toolReturnBehaviors, InvocationCancellation cancellation) {
         this.delegate = delegate;
         this.userMessage = userMessage;
         this.mcpClientNames = mcpClientNames;
         this.toolReturnBehaviors = toolReturnBehaviors;
-        this.cancelled = cancelled;
+        this.cancellation = cancellation;
     }
 
     @Override
@@ -51,13 +50,13 @@ final class InvocationToolProvider implements ToolProvider {
         for (AiServiceTool tool : result.aiServiceTools()) {
             // as in the tool loop, the first tool with a name is the one that is used
             toolReturnBehaviors.putIfAbsent(tool.name(), tool.returnBehavior());
-            if (cancelled != null) {
+            if (cancellation != null) {
                 cancellableTools.add(tool.toBuilder()
-                        .toolExecutor(new CancellableToolExecutor(tool.toolExecutor(), cancelled))
+                        .toolExecutor(new CancellableToolExecutor(tool.toolExecutor(), cancellation))
                         .build());
             }
         }
-        return cancelled != null ? cancellableTools.build() : result;
+        return cancellation != null ? cancellableTools.build() : result;
     }
 
     @Override
