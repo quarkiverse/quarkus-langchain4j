@@ -8,9 +8,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.Future;
 import java.util.function.BiFunction;
 import java.util.regex.Pattern;
 
@@ -93,6 +95,7 @@ public class QuarkusToolExecutor implements ToolExecutor {
         // TODO Note that we need to return a String in an imperative manner.
         // TODO We may have to check who's going to call this method from a non-blocking thread to handle the dispatch there.
 
+        CancellableToolCall call = CancellableToolCall.takeCurrent();
         ToolInvoker invokerInstance = createInvokerInstance();
         Object[] params = prepareArguments(request, invokerInstance.methodMetadata(), invocationContext);
         // When required to block, we are invoked on a worker thread (stream with blocking tools).
@@ -101,17 +104,26 @@ public class QuarkusToolExecutor implements ToolExecutor {
                 if (io.vertx.core.Context.isOnEventLoopThread()) {
                     throw new BlockingToolNotAllowedException("Cannot execute blocking tools on event loop thread");
                 }
-                return invoke(params, invokerInstance);
+                return invoke(params, invokerInstance, call);
             case NON_BLOCKING:
-                return invoke(params, invokerInstance);
+                return invoke(params, invokerInstance, call);
             case VIRTUAL_THREAD:
                 if (io.vertx.core.Context.isOnEventLoopThread()) {
                     throw new BlockingToolNotAllowedException("Cannot execute virtual thread tools on event loop thread");
                 }
+                Future<ToolExecutionResult> result = VirtualThreadsRecorder.getCurrent()
+                        .submit(new Callable<ToolExecutionResult>() {
+                            @Override
+                            public ToolExecutionResult call() {
+                                return invoke(params, invokerInstance, call);
+                            }
+                        });
                 try {
-                    return VirtualThreadsRecorder.getCurrent().submit(() -> invoke(params, invokerInstance))
-                            .get();
+                    return result.get();
                 } catch (Exception e) {
+                    if (e instanceof InterruptedException) {
+                        result.cancel(true);
+                    }
                     if (e instanceof CompletionException) {
                         if (e.getCause() instanceof RuntimeException) {
                             throw (RuntimeException) e.getCause();
@@ -129,18 +141,18 @@ public class QuarkusToolExecutor implements ToolExecutor {
         }
     }
 
-    private ToolExecutionResult invoke(Object[] params, ToolInvoker invokerInstance) {
+    private ToolExecutionResult invoke(Object[] params, ToolInvoker invokerInstance, CancellableToolCall call) {
         try {
             if (log.isDebugEnabled()) {
                 log.debugv("Attempting to invoke tool {0} with parameters {1}", context.tool, Arrays.toString(params));
             }
             Object invocationResult = invokerInstance.invoke(context.tool, params);
-            if (invocationResult instanceof Uni<?>) {
+            if (invocationResult instanceof Uni<?> uni) {
                 if (io.vertx.core.Context.isOnEventLoopThread()) {
                     throw new BlockingToolNotAllowedException(
                             "Cannot execute tools returning Uni on event loop thread due to a tool executor limitation");
                 }
-                invocationResult = ((Uni<?>) invocationResult).await().indefinitely();
+                invocationResult = awaitUni(uni, call);
             } else if (invocationResult instanceof CompletionStage<?> stage) {
                 if (io.vertx.core.Context.isOnEventLoopThread()) {
                     throw new BlockingToolNotAllowedException(
@@ -172,6 +184,26 @@ public class QuarkusToolExecutor implements ToolExecutor {
 
     private static <E extends Throwable> void sneakyThrow(Throwable e) throws E {
         throw (E) e;
+    }
+
+    /**
+     * Waits for the value of a {@code Uni}-returning tool like {@code uni.await().indefinitely()}, but cancels the
+     * {@code Uni} when the tool call is cancelled.
+     */
+    private static Object awaitUni(Uni<?> uni, CancellableToolCall call) {
+        if (call == null) {
+            return uni.await().indefinitely();
+        }
+        CompletableFuture<?> result = uni.subscribeAsCompletionStage();
+        call.waitFor(result);
+        try {
+            return result.join();
+        } catch (CompletionException e) {
+            if (e.getCause() instanceof RuntimeException) {
+                throw (RuntimeException) e.getCause();
+            }
+            throw e;
+        }
     }
 
     /**
