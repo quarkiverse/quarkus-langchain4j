@@ -38,6 +38,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 import org.eclipse.microprofile.config.Config;
 import org.eclipse.microprofile.config.ConfigProvider;
@@ -542,46 +543,68 @@ public class AiServiceMethodImplementationSupport {
             var hasUpstreamGuardrails = continuedMethod.getOutputGuardrails().hasGuardrails();
             List<ToolSpecification> invocationToolSpecifications = toolSpecifications;
             Map<String, ToolExecutor> invocationToolExecutors = toolExecutors;
-            Multi<?> stream = new TokenStreamMulti(context, invocationContext, methodCreateInfo, methodArgs,
-                    invocationToolExecutors, dynamicToolProvider, augmentationResult != null,
-                    // the dynamic tool providers are re-evaluated where the tools are executed, and may block,
-                    // and so may the tool call policy and the chat memory when a suspension is taken off
-                    continuedMethod.isSwitchToWorkerThreadForToolExecution() || dynamicToolProvider
-                            || toolApprovalActive,
-                    isRunningOnWorkerThread,
-                    new TokenStreamMulti.TokenStreamFactory() {
-                        @Override
-                        public TokenStream create(ToolExecutionDispatchingStreamingChatModel streamingChatModel,
-                                AtomicBoolean cancelled) {
-                            ToolServiceContext toolServiceContext = createToolServiceContext(context, continuedMethod,
-                                    invocationContext, originalUserMessage, messagesToSend, invocationToolSpecifications,
-                                    invocationToolExecutors, toolReturnBehaviors, providedTools, skillsToolProvider, cancelled);
-                            if (resuming) {
-                                prepareStreamedResume(context, toolApprovalResponse, toolServiceContext, messagesToSend,
-                                        memoryId);
-                            }
-                            // no method key: the output guardrails are applied to the Multi below, not by the stream
-                            return new AiServiceTokenStream(tokenStreamParameters(context, invocationContext,
-                                    messagesToSend, toolServiceContext, actualAugmentationResult, streamingChatModel)
-                                    .toolApprovalResponse(toolApprovalResponse)
-                                    .build());
-                        }
-                    });
+            Function<OutputGuardrailAttempts, Multi<ChatEvent>> tokenStreamMulti = new Function<>() {
+                @Override
+                public Multi<ChatEvent> apply(OutputGuardrailAttempts attempts) {
+                    return new TokenStreamMulti(context, invocationContext, methodCreateInfo, methodArgs,
+                            invocationToolExecutors, dynamicToolProvider, actualAugmentationResult != null,
+                            // the dynamic tool providers are re-evaluated where the tools are executed, and may block,
+                            // and so may the tool call policy and the chat memory when a suspension is taken off
+                            continuedMethod.isSwitchToWorkerThreadForToolExecution() || dynamicToolProvider
+                                    || toolApprovalActive,
+                            isRunningOnWorkerThread,
+                            new TokenStreamMulti.TokenStreamFactory() {
+                                @Override
+                                public TokenStream create(ToolExecutionDispatchingStreamingChatModel streamingChatModel,
+                                        AtomicBoolean cancelled) {
+                                    boolean retry = attempts.start(streamingChatModel);
+                                    List<ChatMessage> messages = attempts.messagesToSend();
+                                    ToolServiceContext toolServiceContext = createToolServiceContext(context,
+                                            continuedMethod, invocationContext, originalUserMessage, messages,
+                                            invocationToolSpecifications, invocationToolExecutors, toolReturnBehaviors,
+                                            providedTools, skillsToolProvider, cancelled);
+                                    if (retry) {
+                                        // the tools that ran before the rejected answer belong to the same turn
+                                        ToolService.recordCallsOfTheTurn(toolServiceContext,
+                                                ToolCallPolicyUtils.callsSinceTheUserMessage(attempts.conversation()));
+                                    } else if (resuming) {
+                                        prepareStreamedResume(context, toolApprovalResponse, toolServiceContext, messages,
+                                                memoryId);
+                                    }
+                                    // no method key: the output guardrails are applied to the Multi below, not by the
+                                    // stream
+                                    return new AiServiceTokenStream(tokenStreamParameters(context, invocationContext,
+                                            messages, toolServiceContext, actualAugmentationResult, streamingChatModel)
+                                            // a retry follows the answer that ended the resumed invocation
+                                            .toolApprovalResponse(retry ? null : toolApprovalResponse)
+                                            .build());
+                                }
+                            });
+                }
+            };
 
+            Multi<?> stream;
             if (hasUpstreamGuardrails) {
-                stream = stream.filter(o -> o instanceof ChatEvent)
-                        .map(ChatEvent.class::cast)
-                        .plug(s -> GuardrailsSupport.accumulate(s, continuedMethod))
-                        .map(
-                                new OutputGuardrailStreamingMapper(
-                                        guardrailService,
-                                        continuedMethod,
-                                        outputGuardrailParams,
-                                        isStringMulti))
-                        .onFailure(GuardrailsSupport::isOutputGuardrailRetry)
-                        .retry()
-                        .atMost(continuedMethod.getOutputGuardrails().getMaxRetriesAsSetByConfig());
+                // each subscription of the caller has its own attempts, and a retry goes on with them
+                stream = Multi.createFrom().deferred(new Supplier<Multi<?>>() {
+                    @Override
+                    public Multi<?> get() {
+                        OutputGuardrailAttempts attempts = new OutputGuardrailAttempts(messagesToSend, chatMemory);
+                        return GuardrailsSupport.accumulate(tokenStreamMulti.apply(attempts), continuedMethod)
+                                .map(
+                                        new OutputGuardrailStreamingMapper(
+                                                guardrailService,
+                                                continuedMethod,
+                                                outputGuardrailParams,
+                                                isStringMulti,
+                                                attempts))
+                                .onFailure(GuardrailsSupport::isOutputGuardrailRetry)
+                                .retry()
+                                .atMost(continuedMethod.getOutputGuardrails().getMaxRetriesAsSetByConfig());
+                    }
+                });
             } else {
+                stream = tokenStreamMulti.apply(new OutputGuardrailAttempts(messagesToSend, chatMemory));
                 stream = stream.filter(event -> !isStringMulti || event instanceof ChatEvent.PartialResponseEvent)
                         .map(event -> {
                             if (isStringMulti && (event instanceof ChatEvent.PartialResponseEvent)) {
