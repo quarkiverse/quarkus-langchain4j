@@ -46,13 +46,22 @@ public class GuardrailsSupport {
         T result = null;
 
         if (guardrailService.hasOutputGuardrails(methodCreateInfo)) {
+            var chatMemory = new OutputGuardrailChatMemory((CommittableChatMemory) guardrailRequestParams.chatMemory());
             var request = OutputGuardrailRequest.builder()
                     .responseFromLLM(response)
                     .chatExecutor(chatExecutor)
-                    .requestParams(guardrailRequestParams)
+                    .requestParams(guardrailRequestParams.toBuilder().chatMemory(chatMemory).build())
                     .build();
 
-            result = guardrailService.executeGuardrails(methodCreateInfo, request);
+            boolean rejectedAnswerRemoved = false;
+            try {
+                result = guardrailService.executeGuardrails(methodCreateInfo, request);
+            } catch (OutputGuardrailException e) {
+                rejectedAnswerRemoved = e.result() != null && e.result().shouldRemoveViolatingMessage();
+                throw e;
+            } finally {
+                chatMemory.complete(rejectedAnswerRemoved);
+            }
         }
 
         return result;

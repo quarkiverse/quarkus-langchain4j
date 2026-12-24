@@ -95,4 +95,22 @@ class ImmediateFlushChatMemory implements CommittableChatMemory {
     public void commit() {
         // no-op - messages are already persisted on add()
     }
+
+    /**
+     * The rejected answer is the last message. It is not there yet when the output guardrails reject a part of an answer
+     * that is still streamed: the last message then belongs to the user or to a tool.
+     */
+    @Override
+    public void removeRejectedAnswer() {
+        List<ChatMessage> messages = history();
+        if (messages.isEmpty() || !(messages.get(messages.size() - 1) instanceof AiMessage)) {
+            return;
+        }
+        messages.remove(messages.size() - 1);
+        if (messages.isEmpty()) {
+            delegate.clear(); // a chat memory can refuse to be set to no messages
+        } else {
+            write(messages);
+        }
+    }
 }

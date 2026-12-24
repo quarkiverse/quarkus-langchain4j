@@ -65,6 +65,18 @@ class HistoryViewChatMemoryTest {
                 UserMessage.from("q2"), AiMessage.from("a2 (validated)")), delegate.history);
     }
 
+    @Test
+    void theRejectedAnswerIsRemovedFromTheHistoryNotFromTheView() {
+        LastTwoMemory delegate = new LastTwoMemory();
+        delegate.history.addAll(List.of(UserMessage.from("q1"), AiMessage.from("a1"), UserMessage.from("q2"),
+                AiMessage.from("rejected")));
+
+        new ImmediateFlushChatMemory(delegate).removeRejectedAnswer();
+
+        assertFalse(delegate.setCalled);
+        assertEquals(List.of(UserMessage.from("q1"), AiMessage.from("a1"), UserMessage.from("q2")), delegate.history);
+    }
+
     /**
      * Stores everything, sends the system message and the last two other messages.
      */

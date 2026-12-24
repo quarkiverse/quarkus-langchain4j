@@ -24,6 +24,7 @@ class DefaultCommittableChatMemory implements CommittableChatMemory {
      * The view of {@link #newMessages}, computed lazily and reset whenever the buffer changes.
      */
     private List<ChatMessage> cachedView;
+    private boolean committed;
 
     public DefaultCommittableChatMemory(ChatMemory delegate) {
         this.delegate = delegate;
@@ -89,6 +90,17 @@ class DefaultCommittableChatMemory implements CommittableChatMemory {
     }
 
     /**
+     * A stream commits the messages before it starts and stores its answer itself. Any other invocation that fails does
+     * not commit, so nothing of it is stored.
+     */
+    @Override
+    public void removeRejectedAnswer() {
+        if (committed) {
+            new ImmediateFlushChatMemory(delegate).removeRejectedAnswer();
+        }
+    }
+
+    /**
      * Commits all buffered messages to the delegate by calling {@link ChatMemory#set}.
      */
     @Override
@@ -98,5 +110,6 @@ class DefaultCommittableChatMemory implements CommittableChatMemory {
         } else {
             delegate.set(newMessages);
         }
+        committed = true;
     }
 }
