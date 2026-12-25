@@ -46,6 +46,9 @@ Those model calls count towards the `maxToolCallingRoundTrips` limit of the chat
 A tool with `ReturnBehavior.IMMEDIATE` ends the invocation as it does without a reprompt: the method returns the tool result, which the output guardrails do not validate, and the chat memory gets that tool call and its result in place of the rejected answer.
 A `Result` covers the reprompts too: `tokenUsage()` adds up every call to the model, and `finalResponse()` and `finishReason()` come from the last answer of the model, as the model gave it, before a guardrail rewrites it.
 
+For a method that returns `Multi`, those tools run too, and the chat memory keeps their calls and results.
+The `maxToolCallingRoundTrips` limit then applies to each attempt.
+
 == Output Guardrails for Streamed Responses
 
 Output guardrails can be applied to methods that return `Multi` or `TokenStream`.
@@ -83,6 +86,12 @@ You can create accumulators based on various criteria, such as the number of tok
 When an accumulator is set, the output guardrail chain is invoked for **each item** emitted by the `Multi` returned by the `accumulate` method.
 
 In the case of a retry, the accumulator is called again with the new response, restarting the stream from the beginning. The same behavior applies for reprompts.
+
+A retry or a reprompt does not start a method that returns `Multi` over.
+It sends the last request again, so the tools that the model called before the rejected answer do not run a second time.
+For a reprompt, the rejected answer and the message of the guardrail are added to that request.
+When an accumulator is set, the rejected answer is the part of it that the guardrail chain received.
+The chat memory keeps only the answer of the last attempt, and never the reprompts.
 
 == Going Further
 
