@@ -1,0 +1,12 @@
+= Chat Model Providers
+:extensions: io.quarkiverse.langchain4j:quarkus-langchain4j-core
+ifndef::partialsdir[:partialsdir: ../partials/]
+
+include::./includes/attributes.adoc[]
+include::./includes/customization.adoc[]
+
+Choose a provider to learn how to configure a chat model in your Quarkus application.
+
+include::{partialsdir}chat-model-providers.adoc[]
+
+For an overview of model types, see xref:models.adoc[Models].

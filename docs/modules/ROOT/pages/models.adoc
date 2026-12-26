@@ -9,7 +9,7 @@ Quarkus LangChain4j provides a consistent and intuitive programming model across
 
 This page introduces the types of models supported by Quarkus LangChain4j, their typical use cases, and the core entities they manipulate.
 
-For supported model providers, refer to the navigation menu.
+For setup instructions, see xref:chat-model-providers.adoc[Chat Model Providers].
 
 == What Is a Model?
 

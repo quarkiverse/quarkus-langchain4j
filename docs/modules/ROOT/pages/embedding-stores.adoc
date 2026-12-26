@@ -1,0 +1,12 @@
+= Embedding Stores
+:extensions: io.quarkiverse.langchain4j:quarkus-langchain4j-core
+ifndef::partialsdir[:partialsdir: ../partials/]
+
+include::./includes/attributes.adoc[]
+include::./includes/customization.adoc[]
+
+Choose an embedding store to use for xref:rag.adoc[retrieval-augmented generation (RAG)].
+
+include::{partialsdir}embedding-stores.adoc[]
+
+See xref:rag.adoc#_embedding_store_connection_configuration[Embedding Store Connection Configuration] to compare connection options.
