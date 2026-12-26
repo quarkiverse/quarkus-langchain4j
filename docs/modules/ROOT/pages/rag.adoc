@@ -93,4 +93,4 @@ To go deeper, visit the following sections:
 * xref:rag-query.adoc[Query-Time Augmentation]
 * xref:rag-easy-rag.adoc[EasyRAG]
 * xref:rag-contextual-rag.adoc[Contextual RAG (Advanced Techniques)]
-* You can see supported embedding stores in the menu
+* xref:embedding-stores.adoc[Embedding Stores]
