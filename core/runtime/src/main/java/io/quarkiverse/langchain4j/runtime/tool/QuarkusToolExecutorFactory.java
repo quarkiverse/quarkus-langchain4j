@@ -32,6 +32,19 @@ public class QuarkusToolExecutorFactory {
             final QuarkusToolExecutor executor = this;
 
             @Override
+            boolean supportsAsyncExecution() {
+                if (!super.supportsAsyncExecution()) {
+                    return false;
+                }
+                for (QuarkusToolExecutor.Wrapper wrapper : wrappers) {
+                    if (!wrapper.isNoOpFor(getMethodCreateInfo())) {
+                        return false;
+                    }
+                }
+                return true;
+            }
+
+            @Override
             public ToolExecutionResult executeWithContext(ToolExecutionRequest toolExecutionRequest,
                     InvocationContext invocationContext) {
 
