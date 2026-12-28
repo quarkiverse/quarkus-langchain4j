@@ -87,6 +87,35 @@ class CompactionMessagesTest {
     }
 
     @Test
+    void aPinnedMessageIsASummaryThatIsRecognized() {
+        UserMessage pinned = CompactionMessages.pinned("the facts");
+
+        assertThat(CompactionMessages.isPinned(pinned)).isTrue();
+        assertThat(CompactionMessages.isSummary(pinned)).isTrue();
+        assertThat(pinned.singleText()).startsWith("<conversation_summary>\n").contains("the facts")
+                .endsWith("</conversation_summary>");
+        assertThat(CompactionMessages.isPinned(CompactionMessages.summary("a summary"))).isFalse();
+        assertThat(CompactionMessages.isPinned(UserMessage.from("a question"))).isFalse();
+    }
+
+    @Test
+    void foldsSummariesThatFollowEachOtherIntoTheSameUserMessage() {
+        List<ChatMessage> view = List.of(SystemMessage.from("sys"), CompactionMessages.pinned("the facts"),
+                CompactionMessages.summary("the user ordered a lamp"), UserMessage.from("Where is my order?"),
+                AiMessage.from("On its way."));
+
+        List<ChatMessage> folded = CompactionMessages.foldSummaries(view);
+
+        // one user message: the model never receives two of them in a row
+        assertThat(folded).hasSize(3);
+        UserMessage merged = (UserMessage) folded.get(1);
+        assertThat(merged.singleText()).containsSubsequence("the facts", "</conversation_summary>\n\n<conversation_summary>",
+                "the user ordered a lamp", "</conversation_summary>\n\nWhere is my order?");
+        assertThat(CompactionMessages.isPinned(merged)).isFalse();
+        assertThat(CompactionMessages.foldSummaries(folded)).isEqualTo(folded);
+    }
+
+    @Test
     void leavesASummaryNotFollowedByAUserMessage() {
         List<ChatMessage> view = List.of(CompactionMessages.summary("s"), AiMessage.from("a"));
         assertThat(CompactionMessages.foldSummaries(view)).isEqualTo(view);

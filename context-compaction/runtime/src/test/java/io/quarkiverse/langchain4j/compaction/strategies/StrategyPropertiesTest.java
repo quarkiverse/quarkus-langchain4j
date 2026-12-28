@@ -34,6 +34,7 @@ import io.quarkiverse.langchain4j.compaction.runtime.InMemoryToolOutputArchive;
 class StrategyPropertiesTest {
 
     static final int SEEDS = 300;
+    static final String PIPELINE_WITH_LEDGER = "pipeline with fact-ledger";
     static final Instant NOW = Instant.parse("2026-10-20T12:00:00Z");
 
     /**
@@ -54,13 +55,48 @@ class StrategyPropertiesTest {
                 Duration.ofMinutes(20), Duration.ofHours(2), 100, 100), new Fixtures.RecordingSummarizer()));
         strategies.put(Strategies.RELEVANCE, () -> new RelevanceStrategy(new RelevanceStrategy.Options(2, 2), null));
         strategies.put(Strategies.PIPELINE, StrategyPropertiesTest::defaultPipeline);
+        strategies.put(Strategies.FACT_LEDGER, new Supplier<CompactionStrategy>() {
+            @Override
+            public CompactionStrategy get() {
+                return new FactLedgerStrategy(new FactLedgerStrategy.Options(2, 200, 50, false),
+                        new InMemoryToolOutputArchive(), decisionModel());
+            }
+        });
+        strategies.put(PIPELINE_WITH_LEDGER, new Supplier<CompactionStrategy>() {
+            @Override
+            public CompactionStrategy get() {
+                return pipelineWithLedger();
+            }
+        });
         return strategies;
+    }
+
+    /**
+     * @return a decision model that prefers the items with some of the words of the generated conversations
+     */
+    static Fixtures.RecordingDecisionModel decisionModel() {
+        return new Fixtures.RecordingDecisionModel().yes("order", 0.9).yes("refund", 0.7).yes("kettle", 0.4)
+                .yes("z", 0.2);
     }
 
     static PipelineStrategy defaultPipeline() {
         Map<String, CompactionStrategy> steps = new LinkedHashMap<>();
         steps.put(Strategies.TOOL_OUTPUT_PRUNING, new ToolOutputPruningStrategy(
                 new ToolOutputPruningStrategy.Options(2, 200, 50), new InMemoryToolOutputArchive()));
+        steps.put(Strategies.DUPLICATE_COLLAPSE, new DuplicateCollapseStrategy());
+        steps.put(Strategies.ROLLING_SUMMARY, new RollingSummaryStrategy(new RollingSummaryStrategy.Options(3, 100),
+                new Fixtures.RecordingSummarizer()));
+        steps.put(Strategies.TOKEN_WINDOW, new TokenWindowStrategy());
+        return new PipelineStrategy(steps);
+    }
+
+    /**
+     * The default pipeline, with the fact ledger in place of the pruning step.
+     */
+    static PipelineStrategy pipelineWithLedger() {
+        Map<String, CompactionStrategy> steps = new LinkedHashMap<>();
+        steps.put(Strategies.FACT_LEDGER, new FactLedgerStrategy(new FactLedgerStrategy.Options(2, 200, 50, false),
+                new InMemoryToolOutputArchive(), decisionModel()));
         steps.put(Strategies.DUPLICATE_COLLAPSE, new DuplicateCollapseStrategy());
         steps.put(Strategies.ROLLING_SUMMARY, new RollingSummaryStrategy(new RollingSummaryStrategy.Options(3, 100),
                 new Fixtures.RecordingSummarizer()));
@@ -168,7 +204,7 @@ class StrategyPropertiesTest {
 
     /**
      * The token window is the safety net: it always fits the target, unless the latest user message and the newest
-     * segment alone are larger.
+     * segment alone are larger. A pinned message may then stay with them.
      */
     @ParameterizedTest
     @MethodSource("safetyNets")
@@ -178,7 +214,11 @@ class StrategyPropertiesTest {
             RandomConversations.Generated generated = RandomConversations.generate(seed, NOW);
             Fixtures.TestContext context = context(seed, generated);
             List<ChatMessage> view = strategies().get(id).get().compact(generated.messages(), context);
-            if (!context.fits(view) && Conversation.parse(view).segments().size() > 2) {
+            int segments = 0;
+            for (Conversation.Segment segment : Conversation.parse(view).segments()) {
+                segments += CompactionMessages.isPinned(segment.first()) ? 0 : 1;
+            }
+            if (!context.fits(view) && segments > 2) {
                 failures.add("seed " + seed + ": " + context.tokens(view) + " tokens for a target of "
                         + context.budget().target());
             }
@@ -187,7 +227,7 @@ class StrategyPropertiesTest {
     }
 
     static List<String> safetyNets() {
-        return List.of(Strategies.TOKEN_WINDOW, Strategies.PIPELINE);
+        return List.of(Strategies.TOKEN_WINDOW, Strategies.PIPELINE, PIPELINE_WITH_LEDGER);
     }
 
     private static ChatMessage latestQuestion(List<ChatMessage> messages) {

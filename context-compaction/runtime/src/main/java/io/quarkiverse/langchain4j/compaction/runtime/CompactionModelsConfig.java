@@ -24,10 +24,24 @@ public interface CompactionModelsConfig {
      */
     Relevance relevance();
 
+    /**
+     * Ranking by a decision model.
+     */
+    Decision decision();
+
     interface Summary {
         /**
          * Name of the chat model used to summarize ({@code quarkus.langchain4j.<provider>.<name>.*}). Uses the default
          * model if not set. Pointing this to a cheaper model is recommended.
+         */
+        Optional<String> modelName();
+    }
+
+    interface Decision {
+        /**
+         * Name of the decision model used by the {@code fact-ledger} strategy
+         * ({@code quarkus.langchain4j.<provider>.<name>.*}). When not set, the default decision model is used, and the
+         * application must make it available, for example with {@code quarkus.langchain4j.decision-model.provider}.
          */
         Optional<String> modelName();
     }
