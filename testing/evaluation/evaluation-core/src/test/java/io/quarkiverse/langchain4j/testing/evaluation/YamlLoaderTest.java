@@ -61,7 +61,7 @@ class YamlLoaderTest {
 
         assertThatThrownBy(() -> YamlLoader.load(invalidYaml.getPath()))
                 .isInstanceOf(RuntimeException.class)
-                .hasMessageContaining("Expected output not found for sample 'Sample1'");
+                .hasMessageContaining("Sample 'Sample1': declare exactly one of 'expected-output' or 'expected-outputs'");
     }
 
     @SuppressWarnings("unchecked")

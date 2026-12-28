@@ -427,6 +427,35 @@ IMPORTANT: Common format requirements:
 * The file can optionally start with `---` as YAML document separator
 * Multiline expected output uses the `|` (pipe) character for literal block style
 
+The loader validates each file against the <<_json_schema,JSON Schema>> below and reports every error with the sample and the field, for example
+`Sample 'num': parameters[0]: integer found, string expected`.
+Unknown keys (such as `expected_output`) and samples that declare both `expected-output` and `expected-outputs` are rejected.
+
+TIP: Quote values that YAML reads as numbers or booleans, such as `144`, `3.5` or `true`: every value must be a string. The loader reads YAML 1.2, like editors do, so values such as `yes`, `on` or `2024-01-01` are already strings.
+
+==== JSON Schema
+
+The format is described by a JSON Schema, so editors and AI coding agents can validate sample files while you write them:
+
+* `https://raw.githubusercontent.com/quarkiverse/quarkus-langchain4j/main/testing/evaluation/evaluation-samples.schema.json` follows the latest development version.
+* To match the release you use, replace `main` with its version tag: `https://raw.githubusercontent.com/quarkiverse/quarkus-langchain4j/<version>/testing/evaluation/evaluation-samples.schema.json`. Releases older than the schema do not have the file.
+
+Reference the schema from the first line of each sample file.
+Editors that use the YAML language server (VS Code with the Red Hat YAML extension, for instance) validate and autocomplete the file, and AI coding agents that read the file find the schema there:
+
+[source,yaml]
+----
+# yaml-language-server: $schema=https://raw.githubusercontent.com/quarkiverse/quarkus-langchain4j/main/testing/evaluation/evaluation-samples.schema.json
+- name: "capital-fr"
+  parameters:
+    - "What is the capital of France?"
+  expected-output: "Paris"
+  tags: ["geo"]
+----
+
+TIP: When an AI coding agent writes samples for you, point it at the schema, for instance in your `AGENTS.md`.
+The loader's error messages also end with the schema URL, so an agent that runs the tests can fix the file on its own.
+
 NOTE: You can implement your own loader to support custom sample formats (see the <<_custom_sample_loaders,Custom Sample Loaders section>>).
 
 === Evaluation Strategy
@@ -1770,15 +1799,20 @@ Then run: `mvn clean compile test-compile`
 
 === YAML Parsing Errors
 
-*Error:* `Cannot parse YAML sample file`
+*Error:* `SampleLoadException`, with a message that names the sample and the field, for example:
+
+* `Sample 'sample1': property 'expected' is not defined in the schema and the schema does not allow additional properties`
+* `Sample 'sample1': parameters[0]: integer found, string expected`
+* `Sample 'sample1': required property 'parameters' not found`
 
 *Common causes:*
 
 1. Using `expected` instead of `expected-output`
 2. Using `parameter` instead of `parameters` (must be plural)
 3. Not using list format for parameters
+4. Unquoted values that YAML reads as numbers or booleans
 
-*Solution:* Follow exact YAML format:
+*Solution:* Reference the <<_json_schema,JSON Schema>> so your editor flags these mistakes, and follow the exact YAML format:
 [source,yaml]
 ----
 - name: sample1

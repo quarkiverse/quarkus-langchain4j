@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/quarkiverse/quarkus-langchain4j/main/testing/evaluation/evaluation-samples.schema.json",
+  "title": "Quarkus LangChain4j evaluation samples",
+  "description": "A YAML file of samples for the Quarkus LangChain4j evaluation framework, loaded by YamlSampleLoader. See https://docs.quarkiverse.io/quarkus-langchain4j/dev/testing.html. Quote every value: YAML reads unquoted values such as 144 or true as numbers and booleans, and the loader only accepts strings. The errorMessage keywords hold the messages YamlSampleLoader reports; other tools ignore them.",
+  "type": "array",
+  "items": {
+    "$ref": "#/$defs/sample"
+  },
+  "$defs": {
+    "stringList": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "sample": {
+      "type": "object",
+      "description": "One evaluation sample. Declare exactly one of 'expected-output' or 'expected-outputs'.",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "parameters"
+      ],
+      "oneOf": [
+        {
+          "required": [
+            "expected-output"
+          ]
+        },
+        {
+          "required": [
+            "expected-outputs"
+          ]
+        }
+      ],
+      "properties": {
+        "name": {
+          "description": "Unique, non-blank name of the sample, used in reports and error messages.",
+          "type": "string",
+          "pattern": "\\S",
+          "errorMessage": {
+            "pattern": "must not be blank"
+          }
+        },
+        "parameters": {
+          "description": "Positional parameters passed to the function under evaluation, in order. Each one is a string; use an empty list when there are none.",
+          "$ref": "#/$defs/stringList"
+        },
+        "expected-output": {
+          "description": "The expected output, as a string. Use a block scalar (|) for multiline text. Mutually exclusive with 'expected-outputs'.",
+          "type": "string"
+        },
+        "expected-outputs": {
+          "description": "The expected outputs, as a list of strings (for example the segments a retriever should return). Mutually exclusive with 'expected-output'.",
+          "$ref": "#/$defs/stringList"
+        },
+        "tags": {
+          "description": "Optional tags used to filter samples.",
+          "$ref": "#/$defs/stringList"
+        }
+      },
+      "errorMessage": {
+        "oneOf": "declare exactly one of 'expected-output' or 'expected-outputs'"
+      }
+    }
+  }
+}
