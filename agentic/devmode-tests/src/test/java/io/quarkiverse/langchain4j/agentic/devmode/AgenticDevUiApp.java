@@ -17,6 +17,7 @@ import dev.langchain4j.agentic.Agent;
 import dev.langchain4j.agentic.agent.ErrorContext;
 import dev.langchain4j.agentic.agent.ErrorRecoveryResult;
 import dev.langchain4j.agentic.declarative.ActivationCondition;
+import dev.langchain4j.agentic.declarative.AgenticScopeStoreSupplier;
 import dev.langchain4j.agentic.declarative.ChatModelSupplier;
 import dev.langchain4j.agentic.declarative.ConditionalAgent;
 import dev.langchain4j.agentic.declarative.ErrorHandler;
@@ -25,6 +26,8 @@ import dev.langchain4j.agentic.declarative.LoopAgent;
 import dev.langchain4j.agentic.declarative.ParallelAgent;
 import dev.langchain4j.agentic.declarative.SequenceAgent;
 import dev.langchain4j.agentic.observability.MonitoredAgent;
+import dev.langchain4j.agentic.scope.AgenticScopeStore;
+import dev.langchain4j.agentic.scope.InMemoryAgenticScopeStore;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.service.MemoryId;
 import dev.langchain4j.service.UserMessage;
@@ -34,8 +37,8 @@ import io.quarkus.arc.Unremovable;
 
 /**
  * Agentic systems of the Dev UI test application: a story workflow using every workflow type, a {@link MonitoredAgent}
- * root carrying its own monitor, a {@code @Dependent} root getting a new instance for each request and a root retrying
- * a failed sub-agent.
+ * root carrying its own monitor, a {@code @Dependent} root getting a new instance for each request, a root retrying
+ * a failed sub-agent and a root whose store keeps checkpoints.
  */
 public class AgenticDevUiApp {
 
@@ -111,6 +114,28 @@ public class AgenticDevUiApp {
         @ErrorHandler
         static ErrorRecoveryResult onError(ErrorContext context) {
             return ErrorRecoveryResult.retry();
+        }
+    }
+
+    public interface CheckpointedDesk {
+
+        @SequenceAgent(description = "Keeps a checkpoint of each step", outputKey = "wordCount", subAgents = {
+                Drafter.class, LengthChecker.class })
+        int count(@MemoryId String session, @V("topic") String topic);
+
+        @AgenticScopeStoreSupplier
+        static AgenticScopeStore store() {
+            return new InMemoryAgenticScopeStore();
+        }
+    }
+
+    @ApplicationScoped
+    @Unremovable
+    public static class Drafter {
+
+        @Agent(description = "Drafts a story", outputKey = "story")
+        public String draft(@V("topic") String topic) {
+            return "A story about " + topic;
         }
     }
 
