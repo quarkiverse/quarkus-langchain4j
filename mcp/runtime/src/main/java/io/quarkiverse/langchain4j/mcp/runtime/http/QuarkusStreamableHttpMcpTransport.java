@@ -1,6 +1,7 @@
 package io.quarkiverse.langchain4j.mcp.runtime.http;
 
 import static dev.langchain4j.internal.Utils.getOrDefault;
+import static dev.langchain4j.internal.ValidationUtils.ensureGreaterThanZero;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
 import java.io.IOException;
@@ -32,9 +33,7 @@ import dev.langchain4j.mcp.protocol.McpInitializeRequest;
 import io.quarkiverse.langchain4j.mcp.auth.McpClientAuthProvider;
 import io.smallrye.mutiny.Uni;
 import io.smallrye.mutiny.infrastructure.Infrastructure;
-import io.vertx.core.Handler;
 import io.vertx.core.MultiMap;
-import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpClient;
 import io.vertx.core.http.HttpMethod;
 import io.vertx.core.http.RequestOptions;
@@ -42,6 +41,8 @@ import io.vertx.core.http.RequestOptions;
 public class QuarkusStreamableHttpMcpTransport implements McpTransport {
 
     private static final Logger log = Logger.getLogger(QuarkusStreamableHttpMcpTransport.class);
+    private static final int DEFAULT_MAX_MESSAGE_SIZE = 20 * 1024 * 1024;
+    private final int maxMessageSize;
     private final String url;
     private final Duration timeout;
     private final boolean logResponses;
@@ -63,6 +64,8 @@ public class QuarkusStreamableHttpMcpTransport implements McpTransport {
         this.httpClient = builder.httpClient;
         this.logRequests = builder.logRequests;
         this.logResponses = builder.logResponses;
+        this.maxMessageSize = ensureGreaterThanZero(getOrDefault(builder.maxMessageSize, DEFAULT_MAX_MESSAGE_SIZE),
+                "maxMessageSize");
         if (builder.mcpClientAuthProvider != null) {
             this.mcpClientAuthProvider = builder.mcpClientAuthProvider;
         } else {
@@ -183,35 +186,23 @@ public class QuarkusStreamableHttpMcpTransport implements McpTransport {
                                         log.debug("Assigned MCP session ID: " + mcpSessionId);
                                         this.mcpSessionId.set(mcpSessionId);
                                     }
-                                    // Handler that splits SSE events whether they are separated by \r\n\r\n or \n\n
-                                    Handler<Buffer> sseEventparser = new Handler<Buffer>() {
-                                        private StringBuffer sb = new StringBuffer();
-
-                                        @Override
-                                        public void handle(Buffer event) {
-                                            sb.append(event.toString());
-                                            String str = sb.toString();
-                                            if (str.contains("\r\n\r\n")) {
-                                                String[] parts = str.split("\r\n\r\n", 2);
-                                                String eventStr = parts[0];
-                                                sb = new StringBuffer();
-                                                sb.append(parts[1]);
-                                                SseEvent<String> sseEvent = parseSseEvent(eventStr);
-                                                sseSubscriber.accept(sseEvent);
-                                            } else if (str.contains("\n\n")) {
-                                                String[] parts = str.split("\n\n", 2);
-                                                String eventStr = parts[0];
-                                                sb = new StringBuffer();
-                                                sb.append(parts[1]);
-                                                SseEvent<String> sseEvent = parseSseEvent(eventStr);
-                                                sseSubscriber.accept(sseEvent);
-                                            }
-                                        }
-                                    };
+                                    var httpResponse = response.result();
                                     String contentType = response.result().getHeader("Content-Type");
                                     if (id != null && contentType != null && contentType.contains("text/event-stream")) {
                                         // the server has started an SSE channel
-                                        response.result().handler(sseEventparser);
+                                        httpResponse.handler(new SseEventSplitter(maxMessageSize) {
+                                            @Override
+                                            protected void onEvent(String eventStr) {
+                                                SseEvent<String> sseEvent = parseSseEvent(eventStr);
+                                                sseSubscriber.accept(sseEvent);
+                                            }
+
+                                            @Override
+                                            protected void onEventTooLarge() {
+                                                future.completeExceptionally(messageTooLarge());
+                                                httpResponse.request().reset();
+                                            }
+                                        });
                                     } else {
                                         // the server has sent a single regular response
                                         if (id == null) {
@@ -220,18 +211,26 @@ public class QuarkusStreamableHttpMcpTransport implements McpTransport {
                                             // the server accepted it
                                             future.complete(null);
                                         }
-                                        response.result().bodyHandler(bodyBuffer -> {
-                                            try {
-                                                String responseString = bodyBuffer.toString();
-                                                JsonNode node = objectMapper.readTree(responseString);
-                                                if (logResponses) {
-                                                    log.info("Response: " + responseString);
+                                        new BoundedBodyCollector(maxMessageSize) {
+                                            @Override
+                                            protected void onBody(String responseString) {
+                                                try {
+                                                    JsonNode node = objectMapper.readTree(responseString);
+                                                    if (logResponses) {
+                                                        log.info("Response: " + responseString);
+                                                    }
+                                                    operationHandler.handle(node);
+                                                } catch (JsonProcessingException e) {
+                                                    future.completeExceptionally(e);
                                                 }
-                                                operationHandler.handle(node);
-                                            } catch (JsonProcessingException e) {
-                                                future.completeExceptionally(e);
                                             }
-                                        });
+
+                                            @Override
+                                            protected void onBodyTooLarge() {
+                                                future.completeExceptionally(messageTooLarge());
+                                                httpResponse.request().reset();
+                                            }
+                                        }.collect(httpResponse);
                                     }
                                 } else if (!(request instanceof McpInitializeRequest) && response.result().statusCode() == 404
                                         && !isRetry) {
@@ -264,6 +263,18 @@ public class QuarkusStreamableHttpMcpTransport implements McpTransport {
                     }
                 });
         return uni;
+    }
+
+    /**
+     * Logs that a message exceeded {@link #maxMessageSize} and creates the failure of the pending request.
+     * The log message does not contain the server URL, because URLs can carry credentials.
+     */
+    private IllegalStateException messageTooLarge() {
+        String message = "Message from the MCP server exceeds the maximum size of " + maxMessageSize
+                + " bytes; use the 'max-message-size' property of the MCP client"
+                + " (QuarkusStreamableHttpMcpTransport.Builder.maxMessageSize) to raise the limit";
+        log.warn("Closing the stream: " + message);
+        return new IllegalStateException(message);
     }
 
     private MultivaluedMap<String, Object> toMultivaluedMap(MultiMap multiMap) {
@@ -324,6 +335,7 @@ public class QuarkusStreamableHttpMcpTransport implements McpTransport {
         private boolean logResponses = false;
         private HttpClient httpClient;
         private McpClientAuthProvider mcpClientAuthProvider;
+        private Integer maxMessageSize;
 
         /**
          * The initial URL where to connect to the server and request a SSE
@@ -361,6 +373,23 @@ public class QuarkusStreamableHttpMcpTransport implements McpTransport {
 
         public Builder mcpClientAuthProvider(McpClientAuthProvider mcpClientAuthProvider) {
             this.mcpClientAuthProvider = mcpClientAuthProvider;
+            return this;
+        }
+
+        /**
+         * The maximum size, in bytes, of a single message received from the server: one event of an SSE stream,
+         * or the whole body of any other response, such as a JSON response. When a server sends a larger message,
+         * the transport closes the stream and the pending request fails. This protects the client against servers
+         * that send an endless or huge message, which would otherwise be buffered in memory until it runs out.
+         * The size is that of the JSON text, so binary content such as images, which is base64-encoded,
+         * takes about a third more than its raw size.
+         * Defaults to 20 MiB.
+         *
+         * @param maxMessageSize the maximum message size in bytes, must be greater than zero;
+         *        {@code null} means the default
+         */
+        public Builder maxMessageSize(Integer maxMessageSize) {
+            this.maxMessageSize = maxMessageSize;
             return this;
         }
 
