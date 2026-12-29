@@ -8,7 +8,6 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Flow;
 import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.AiMessage;
@@ -73,7 +72,7 @@ public class ToolExecutionDispatchingStreamingChatModel implements StreamingChat
     private final boolean dynamicToolProvider;
     private final Context vertxContext;
     private final boolean callerOnWorkerThread;
-    private final AtomicBoolean cancelled;
+    private final InvocationCancellation cancellation;
     private volatile StreamingHandle streamingHandle;
 
     /**
@@ -83,11 +82,11 @@ public class ToolExecutionDispatchingStreamingChatModel implements StreamingChat
      *        use a duplicate of the context that delivers the response
      * @param callerOnWorkerThread whether the caller was on a worker thread, so that a response without tool calls
      *        leaves the event loop as well
-     * @param cancelled set when the invocation is cancelled, or {@code null} if it cannot be cancelled
+     * @param cancellation the cancellation of the invocation, or {@code null} if it cannot be cancelled
      */
     public ToolExecutionDispatchingStreamingChatModel(StreamingChatModel delegate, QuarkusAiServiceContext context,
             AiServiceMethodCreateInfo methodCreateInfo, Map<String, ToolExecutor> toolExecutors, boolean dynamicToolProvider,
-            Context vertxContext, boolean callerOnWorkerThread, AtomicBoolean cancelled) {
+            Context vertxContext, boolean callerOnWorkerThread, InvocationCancellation cancellation) {
         this.delegate = delegate;
         this.context = context;
         this.methodCreateInfo = methodCreateInfo;
@@ -95,7 +94,7 @@ public class ToolExecutionDispatchingStreamingChatModel implements StreamingChat
         this.dynamicToolProvider = dynamicToolProvider;
         this.vertxContext = vertxContext;
         this.callerOnWorkerThread = callerOnWorkerThread;
-        this.cancelled = cancelled;
+        this.cancellation = cancellation;
     }
 
     /**
@@ -110,7 +109,7 @@ public class ToolExecutionDispatchingStreamingChatModel implements StreamingChat
     }
 
     private boolean isCancelled() {
-        return cancelled != null && cancelled.get();
+        return cancellation != null && cancellation.isCancelled();
     }
 
     @Override

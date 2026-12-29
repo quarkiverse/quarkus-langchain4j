@@ -14500,6 +14500,27 @@ endif::add-copy-button-to-env-var[]
 |boolean
 |`+++false+++`
 
+a| [[quarkus-langchain4j-core_quarkus-langchain4j-ai-service-interrupt-tools-on-cancellation]] [.property-path]##link:#quarkus-langchain4j-core_quarkus-langchain4j-ai-service-interrupt-tools-on-cancellation[`+++quarkus.langchain4j.ai-service.interrupt-tools-on-cancellation+++`]##
+ifdef::add-copy-button-to-config-props[]
+config_property_copy_button:+++quarkus.langchain4j.ai-service.interrupt-tools-on-cancellation+++[]
+endif::add-copy-button-to-config-props[]
+
+
+[.description]
+--
+Whether to interrupt the threads of the running tools when the subscription to the `Multi` returned by a streaming AI service method is cancelled. An interrupted tool can stop halfway, so enable this only if the tools can be interrupted safely. The `Uni` returned by a tool is always cancelled, whatever the value of this property.
+
+
+ifdef::add-copy-button-to-env-var[]
+Environment variable: env_var_with_copy_button:+++QUARKUS_LANGCHAIN4J_AI_SERVICE_INTERRUPT_TOOLS_ON_CANCELLATION+++[]
+endif::add-copy-button-to-env-var[]
+ifndef::add-copy-button-to-env-var[]
+Environment variable: `+++QUARKUS_LANGCHAIN4J_AI_SERVICE_INTERRUPT_TOOLS_ON_CANCELLATION+++`
+endif::add-copy-button-to-env-var[]
+--
+|boolean
+|`+++false+++`
+
 a| [[quarkus-langchain4j-core_quarkus-langchain4j-decision-service-decision-service-name-threshold]] [.property-path]##link:#quarkus-langchain4j-core_quarkus-langchain4j-decision-service-decision-service-name-threshold[`+++quarkus.langchain4j.decision-service."decision-service-name".threshold+++`]##
 ifdef::add-copy-button-to-config-props[]
 config_property_copy_button:+++quarkus.langchain4j.decision-service."decision-service-name".threshold+++[]

@@ -3,7 +3,6 @@ package io.quarkiverse.langchain4j.runtime.aiservice;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
@@ -39,9 +38,9 @@ class TokenStreamMulti extends AbstractMulti<ChatEvent> implements Multi<ChatEve
 
         /**
          * @param streamingChatModel the model that the token stream calls
-         * @param cancelled set when the subscription is cancelled
+         * @param cancellation cancelled when the subscription is
          */
-        TokenStream create(ToolExecutionDispatchingStreamingChatModel streamingChatModel, AtomicBoolean cancelled);
+        TokenStream create(ToolExecutionDispatchingStreamingChatModel streamingChatModel, InvocationCancellation cancellation);
     }
 
     private final QuarkusAiServiceContext context;
@@ -85,17 +84,16 @@ class TokenStreamMulti extends AbstractMulti<ChatEvent> implements Multi<ChatEve
             vertxContext = VertxContext.getOrCreateDuplicatedContext();
         }
 
-        // Shared cancellation flag: set when the subscription is cancelled, and checked by the model of the invocation
-        // before it passes on a response or sends a request, and by the tools before they are executed
-        AtomicBoolean cancelled = new AtomicBoolean(false);
+        InvocationCancellation cancellation = new InvocationCancellation(
+                AiServiceMethodImplementationSupport.isInterruptToolsOnCancellation());
         AtomicReference<ToolExecutionDispatchingStreamingChatModel> streamingChatModel = new AtomicReference<>();
 
-        // Wire cancellation: when the subscription is cancelled, the tool loop stops, and the response that the model
-        // is streaming is cancelled.
+        // Wire cancellation: when the subscription is cancelled, the tools and the tool loop stop, and the response that
+        // the model is streaming is cancelled.
         Multi<ChatEvent> cancellableMulti = processor.onCancellation().invoke(new Runnable() {
             @Override
             public void run() {
-                cancelled.set(true);
+                cancellation.cancel();
                 ToolExecutionDispatchingStreamingChatModel model = streamingChatModel.get();
                 if (model != null) {
                     model.cancelStreaming();
@@ -107,7 +105,7 @@ class TokenStreamMulti extends AbstractMulti<ChatEvent> implements Multi<ChatEve
         cancellableMulti.subscribe(subscriber);
 
         // Start the stream (fires the HTTP request)
-        startTokenStream(streamingChatModel, cancelled, new Emitter(processor, vertxContext), vertxContext);
+        startTokenStream(streamingChatModel, cancellation, new Emitter(processor, vertxContext), vertxContext);
     }
 
     /**
@@ -129,18 +127,18 @@ class TokenStreamMulti extends AbstractMulti<ChatEvent> implements Multi<ChatEve
     }
 
     private void startTokenStream(AtomicReference<ToolExecutionDispatchingStreamingChatModel> streamingChatModel,
-            AtomicBoolean cancelled, Emitter emitter, Context vertxContext) {
+            InvocationCancellation cancellation, Emitter emitter, Context vertxContext) {
         // This is equivalent to "run subscription on worker thread"
         if (switchToWorkerThreadForToolExecution && Context.isOnEventLoopThread()) {
             vertxContext.executeBlocking(new Callable<Void>() {
                 @Override
                 public Void call() {
-                    createAndStartTokenStream(streamingChatModel, cancelled, emitter, vertxContext);
+                    createAndStartTokenStream(streamingChatModel, cancellation, emitter, vertxContext);
                     return null;
                 }
             });
         } else {
-            createAndStartTokenStream(streamingChatModel, cancelled, emitter, vertxContext);
+            createAndStartTokenStream(streamingChatModel, cancellation, emitter, vertxContext);
         }
     }
 
@@ -149,13 +147,13 @@ class TokenStreamMulti extends AbstractMulti<ChatEvent> implements Multi<ChatEve
      * block. A failure to create or to start it fails the subscription.
      */
     private void createAndStartTokenStream(AtomicReference<ToolExecutionDispatchingStreamingChatModel> streamingChatModel,
-            AtomicBoolean cancelled, Emitter emitter, Context vertxContext) {
+            InvocationCancellation cancellation, Emitter emitter, Context vertxContext) {
         try {
             ToolExecutionDispatchingStreamingChatModel model = new ToolExecutionDispatchingStreamingChatModel(
                     context.effectiveStreamingChatModel(methodCreateInfo, methodArgs), context, methodCreateInfo,
-                    toolExecutors, dynamicToolProvider, vertxContext, isCallerRunningOnWorkerThread, cancelled);
+                    toolExecutors, dynamicToolProvider, vertxContext, isCallerRunningOnWorkerThread, cancellation);
             streamingChatModel.set(model);
-            TokenStream stream = tokenStreamFactory.create(model, cancelled);
+            TokenStream stream = tokenStreamFactory.create(model, cancellation);
             if (hasRetrievedContents) {
                 // the token stream also reports that nothing was retrieved when nothing was looked for
                 stream.onRetrieved(new Consumer<List<Content>>() {

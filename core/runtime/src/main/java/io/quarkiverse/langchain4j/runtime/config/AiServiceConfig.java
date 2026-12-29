@@ -41,4 +41,13 @@ public interface AiServiceConfig {
      */
     @WithDefault("false")
     boolean executeToolsConcurrently();
+
+    /**
+     * Whether to interrupt the threads of the running tools when the subscription to the {@code Multi} returned by a
+     * streaming AI service method is cancelled.
+     * An interrupted tool can stop halfway, so enable this only if the tools can be interrupted safely.
+     * The {@code Uni} returned by a tool is always cancelled, whatever the value of this property.
+     */
+    @WithDefault("false")
+    boolean interruptToolsOnCancellation();
 }

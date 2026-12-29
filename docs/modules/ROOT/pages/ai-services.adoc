@@ -566,6 +566,22 @@ If a tool fails in a way that fails the AI service invocation (for example becau
 * The tools are deliberately not executed on the worker pool, because the AI service is often invoked from a worker thread (for example from a blocking REST endpoint) that then waits for the tools. If virtual threads are disabled via `quarkus.virtual-threads.enabled=false`, a dedicated unbounded pool of platform threads is used instead.
 ====
 
+[[cancelling-running-tools]]
+=== Cancelling Running Tools
+
+When the subscription to the `Multi` or `Flow.Publisher` returned by a streaming method is cancelled, no other tool is executed and no other request is sent to the LLM.
+What happens to the tools that are already running depends on the tool:
+
+* The `Uni` returned by a tool is cancelled.
+* Any other tool runs to completion and its result is not sent to the LLM, unless `quarkus.langchain4j.ai-service.interrupt-tools-on-cancellation` is set to `true`. The thread of the tool is then interrupted.
+
+Only enable the interruption if your tools can be interrupted safely: a tool can stop halfway, for example between two calls to a remote service.
+Interruption also has no effect on code that ignores it.
+
+Cancelling a `TokenStream` never stops the tools that are already running.
+
+To limit how long a tool can run, whether the invocation is cancelled or not, annotate the `@Tool` method with `@Timeout` from xref:guide-fault-tolerance.adoc[SmallRye Fault Tolerance].
+
 === Tool Error Handling
 
 Handle tool execution errors with custom error handlers defined as static methods in your AI Service interface.

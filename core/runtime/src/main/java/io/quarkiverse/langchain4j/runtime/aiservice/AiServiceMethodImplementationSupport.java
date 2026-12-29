@@ -35,7 +35,6 @@ import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 
@@ -552,10 +551,11 @@ public class AiServiceMethodImplementationSupport {
                     new TokenStreamMulti.TokenStreamFactory() {
                         @Override
                         public TokenStream create(ToolExecutionDispatchingStreamingChatModel streamingChatModel,
-                                AtomicBoolean cancelled) {
+                                InvocationCancellation cancellation) {
                             ToolServiceContext toolServiceContext = createToolServiceContext(context, continuedMethod,
                                     invocationContext, originalUserMessage, messagesToSend, invocationToolSpecifications,
-                                    invocationToolExecutors, toolReturnBehaviors, providedTools, skillsToolProvider, cancelled);
+                                    invocationToolExecutors, toolReturnBehaviors, providedTools, skillsToolProvider,
+                                    cancellation);
                             if (resuming) {
                                 prepareStreamedResume(context, toolApprovalResponse, toolServiceContext, messagesToSend,
                                         memoryId);
@@ -814,14 +814,14 @@ public class AiServiceMethodImplementationSupport {
      *        tools of the invocation are added
      * @param skillsToolProvider the tool provider of the skills of {@code @Skills}, or {@code null}; it is evaluated
      *        again before each request when it is dynamic, as it is when a skill has tools of its own
-     * @param cancelled set when the invocation is cancelled, after which its tools are not executed any more, or
+     * @param cancellation the cancellation of the invocation, after which its tools are not executed any more, or
      *        {@code null} if the invocation cannot be cancelled
      */
     private static ToolServiceContext createToolServiceContext(QuarkusAiServiceContext context,
             AiServiceMethodCreateInfo methodCreateInfo, InvocationContext invocationContext, UserMessage userMessage,
             List<ChatMessage> messages, List<ToolSpecification> toolSpecifications,
             Map<String, ToolExecutor> toolExecutors, Map<String, ReturnBehavior> toolReturnBehaviors,
-            Map<String, AiServiceTool> providedTools, ToolProvider skillsToolProvider, AtomicBoolean cancelled) {
+            Map<String, AiServiceTool> providedTools, ToolProvider skillsToolProvider, InvocationCancellation cancellation) {
         Map<String, ToolSpecification> toolSpecificationsByName = new HashMap<>();
         for (ToolSpecification toolSpecification : toolSpecifications) {
             toolSpecificationsByName.put(toolSpecification.name(), toolSpecification);
@@ -854,8 +854,8 @@ public class AiServiceMethodImplementationSupport {
                 tool = tool.toBuilder().toolExecutor(invocationToolExecutor).build();
             }
             toolGuardrailKeys.put(toolName, ToolInputGuardrailBridge.INSTANCE.bind(tool));
-            if (cancelled != null) {
-                invocationToolExecutor = new CancellableToolExecutor(invocationToolExecutor, cancelled);
+            if (cancellation != null) {
+                invocationToolExecutor = new CancellableToolExecutor(invocationToolExecutor, cancellation);
                 tool = tool.toBuilder().toolExecutor(invocationToolExecutor).build();
             }
             invocationToolExecutors.put(toolName, invocationToolExecutor);
@@ -865,12 +865,12 @@ public class AiServiceMethodImplementationSupport {
         for (ToolProvider toolProvider : context.toolService.toolProviders()) {
             if (toolProvider.isDynamic()) {
                 dynamicToolProviders.add(new InvocationToolProvider(toolProvider, userMessage,
-                        methodCreateInfo.getMcpClientNames(), toolReturnBehaviors, cancelled));
+                        methodCreateInfo.getMcpClientNames(), toolReturnBehaviors, cancellation));
             }
         }
         if (skillsToolProvider != null && skillsToolProvider.isDynamic()) {
             dynamicToolProviders.add(new InvocationToolProvider(skillsToolProvider, userMessage,
-                    methodCreateInfo.getMcpClientNames(), toolReturnBehaviors, cancelled));
+                    methodCreateInfo.getMcpClientNames(), toolReturnBehaviors, cancellation));
         }
         ToolServiceContext toolServiceContext = ToolServiceContext.builder()
                 .effectiveTools(toolSpecifications)
@@ -1761,6 +1761,12 @@ public class AiServiceMethodImplementationSupport {
         return ConfigProvider.getConfig()
                 .getOptionalValue("quarkus.langchain4j.ai-service.execute-tools-concurrently", Boolean.class)
                 .orElse(DEFAULT_EXECUTE_TOOLS_CONCURRENTLY);
+    }
+
+    static boolean isInterruptToolsOnCancellation() {
+        return ConfigProvider.getConfig()
+                .getOptionalValue("quarkus.langchain4j.ai-service.interrupt-tools-on-cancellation", Boolean.class)
+                .orElse(false);
     }
 
     private static Executor createExecutor() {
