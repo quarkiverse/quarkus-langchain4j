@@ -42,7 +42,8 @@ public final class ToolApprovalSupport {
 
     /**
      * The {@link AiServiceTool} of a {@code @Tool} method of a CDI bean: it requires approval when the method says so,
-     * and its source is the method, so that a call suspended for approval only resumes with the same method.
+     * and its source is the method, so that a call suspended for approval only resumes with the same method. Its
+     * compensating action is the {@code @CompensateFor} method of the tool, if any.
      */
     public static AiServiceTool aiServiceTool(ToolSpecification toolSpecification, ToolExecutor toolExecutor,
             ReturnBehavior returnBehavior) {
@@ -54,6 +55,7 @@ public final class ToolApprovalSupport {
             ToolMethodCreateInfo createInfo = quarkusToolExecutor.getMethodCreateInfo();
             if (createInfo != null) {
                 builder.requiresApproval(createInfo.requiresApproval());
+                builder.compensatingAction(quarkusToolExecutor.compensatingAction());
                 if (createInfo.declaringClassName() != null) {
                     builder.toolSource(ToolSource.local(createInfo.declaringClassName(), createInfo.methodName(),
                             createInfo.parameterTypeNames() != null ? createInfo.parameterTypeNames() : List.of()));
