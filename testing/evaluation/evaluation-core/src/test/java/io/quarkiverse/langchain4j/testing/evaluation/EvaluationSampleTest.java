@@ -144,4 +144,38 @@ class EvaluationSampleTest {
 
         assertThat(sample.tags()).containsExactly("tag1", "tag2", "tag3");
     }
+
+    private static EvaluationSample<String> sample(String name, Parameters parameters, String expected,
+            String... tags) {
+        return new EvaluationSample<>(name, parameters, expected, List.of(tags));
+    }
+
+    @Test
+    void fingerprintDependsOnParametersAndExpectedOutputOnly() {
+        String fingerprint = sample("A", Parameters.of("question"), "answer").fingerprint().orElseThrow();
+
+        assertThat(fingerprint).matches("[0-9a-f]{16}");
+        assertThat(sample("B", Parameters.of("question"), "answer", "tag").fingerprint()).contains(fingerprint);
+        assertThat(sample("A", Parameters.of("question"), "other answer").fingerprint()).isNotEqualTo(
+                java.util.Optional.of(fingerprint));
+        assertThat(sample("A", Parameters.of("other question"), "answer").fingerprint()).isNotEqualTo(
+                java.util.Optional.of(fingerprint));
+    }
+
+    @Test
+    void fingerprintTellsParameterNamesAndBoundariesApart() {
+        assertThat(sample("A", new Parameters().add("q", "x"), "y").fingerprint())
+                .isNotEqualTo(sample("A", new Parameters().add("p", "x"), "y").fingerprint())
+                .isNotEqualTo(sample("A", Parameters.of("x"), "y").fingerprint());
+        assertThat(sample("A", Parameters.of("a", "bc"), "y").fingerprint())
+                .isNotEqualTo(sample("A", Parameters.of("ab", "c"), "y").fingerprint());
+    }
+
+    @Test
+    void fingerprintIsEmptyWhenAValueHasNoStableText() {
+        // Object.toString() includes the identity hash code, which changes on every run
+        assertThat(sample("A", Parameters.of(new Object()), "answer").fingerprint()).isEmpty();
+        assertThat(new EvaluationSample<>("A", Parameters.of("question"), new Object(), List.of()).fingerprint())
+                .isEmpty();
+    }
 }
