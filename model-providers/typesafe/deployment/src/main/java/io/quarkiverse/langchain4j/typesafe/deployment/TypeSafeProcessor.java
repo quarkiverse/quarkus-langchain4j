@@ -63,7 +63,8 @@ public class TypeSafeProcessor {
                 var builder = SyntheticBeanBuildItem
                         .configure(DECISION_MODEL)
                         .setRuntimeInit()
-                        .defaultBean()
+                        .reserve(true)
+                        .priority(0)
                         .unremovable()
                         .scope(ApplicationScoped.class)
                         .addInjectionPoint(ParameterizedType.create(DotNames.CDI_INSTANCE,

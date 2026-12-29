@@ -96,7 +96,8 @@ public class BedrockProcessor {
                 var builder = SyntheticBeanBuildItem
                         .configure(CHAT_MODEL)
                         .setRuntimeInit()
-                        .defaultBean()
+                        .reserve(true)
+                        .priority(0)
                         .scope(ApplicationScoped.class)
                         .addInjectionPoint(Type.create(ProxyConfigurationRegistry.class))
                         .addInjectionPoint(ParameterizedType.create(
@@ -115,7 +116,8 @@ public class BedrockProcessor {
                 var streamingBuilder = SyntheticBeanBuildItem
                         .configure(STREAMING_CHAT_MODEL)
                         .setRuntimeInit()
-                        .defaultBean()
+                        .reserve(true)
+                        .priority(0)
                         .scope(ApplicationScoped.class)
                         .addInjectionPoint(Type.create(ProxyConfigurationRegistry.class))
                         .addInjectionPoint(ParameterizedType.create(
@@ -137,7 +139,8 @@ public class BedrockProcessor {
                 var builder = SyntheticBeanBuildItem
                         .configure(EMBEDDING_MODEL)
                         .setRuntimeInit()
-                        .defaultBean()
+                        .reserve(true)
+                        .priority(0)
                         .unremovable()
                         .scope(ApplicationScoped.class)
                         .addInjectionPoint(Type.create(ProxyConfigurationRegistry.class))

@@ -69,9 +69,11 @@ public class EasyRagProcessor {
                             ClassType.create(InMemoryEmbeddingStore.class),
                             ParameterizedType.create(EmbeddingStore.class, ClassType.create(TextSegment.class)),
                             ParameterizedType.create(InMemoryEmbeddingStore.class, ClassType.create(TextSegment.class)))
-                    .defaultBean()
+                    .reserve(true)
+                    .priority(0)
                     .setRuntimeInit()
-                    .defaultBean()
+                    .reserve(true)
+                    .priority(0)
                     .unremovable()
                     .scope(ApplicationScoped.class)
                     .supplier(recorder.inMemoryEmbeddingStoreSupplier())
@@ -103,9 +105,11 @@ public class EasyRagProcessor {
         beanProducer.produce(SyntheticBeanBuildItem
                 .configure(DotName.createSimple(EasyRetrievalAugmentor.class.getName()))
                 .types(ClassType.create(RetrievalAugmentor.class))
-                .defaultBean()
+                .reserve(true)
+                .priority(0)
                 .setRuntimeInit()
-                .defaultBean()
+                .reserve(true)
+                .priority(0)
                 .unremovable()
                 .scope(ApplicationScoped.class)
                 .addInjectionPoint(ClassType.create(EmbeddingStore.class))

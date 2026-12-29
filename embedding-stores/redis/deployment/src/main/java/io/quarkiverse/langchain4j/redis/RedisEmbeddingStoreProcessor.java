@@ -70,7 +70,8 @@ public class RedisEmbeddingStoreProcessor {
                             ClassType.create(EmbeddingStore.class),
                             ParameterizedType.create(EmbeddingStore.class, ClassType.create(TextSegment.class)))
                     .setRuntimeInit()
-                    .defaultBean()
+                    .reserve(true)
+                    .priority(0)
                     .unremovable()
                     .scope(ApplicationScoped.class)
                     .addInjectionPoint(ClassType.create(DotName.createSimple(ReactiveRedisDataSource.class)),
@@ -98,7 +99,8 @@ public class RedisEmbeddingStoreProcessor {
                             ClassType.create(EmbeddingStore.class),
                             ParameterizedType.create(EmbeddingStore.class, ClassType.create(TextSegment.class)))
                     .setRuntimeInit()
-                    .defaultBean()
+                    .reserve(true)
+                    .priority(0)
                     .unremovable()
                     .scope(ApplicationScoped.class)
                     .addQualifier(storeNameQualifier)

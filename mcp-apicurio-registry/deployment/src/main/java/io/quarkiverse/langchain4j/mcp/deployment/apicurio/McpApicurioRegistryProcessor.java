@@ -49,7 +49,8 @@ public class McpApicurioRegistryProcessor {
         beanProducer.produce(SyntheticBeanBuildItem
                 .configure(APICURIO_REGISTRY_MCP_TOOLS)
                 .setRuntimeInit()
-                .defaultBean()
+                .reserve(true)
+                .priority(0)
                 .unremovable()
                 .scope(ApplicationScoped.class)
                 .addInjectionPoint(ClassType.create(LangChain4jDotNames.TOOL_PROVIDER))

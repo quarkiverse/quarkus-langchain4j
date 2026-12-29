@@ -46,7 +46,8 @@ public class MilvusProcessor {
                     .types(ClassType.create(MilvusEmbeddingStore.class),
                             ClassType.create(EmbeddingStore.class),
                             ParameterizedType.create(EmbeddingStore.class, ClassType.create(TextSegment.class)))
-                    .defaultBean()
+                    .reserve(true)
+                    .priority(0)
                     .setRuntimeInit()
                     .unremovable()
                     .scope(ApplicationScoped.class)
@@ -67,7 +68,8 @@ public class MilvusProcessor {
                             ClassType.create(EmbeddingStore.class),
                             ParameterizedType.create(EmbeddingStore.class, ClassType.create(TextSegment.class)))
                     .setRuntimeInit()
-                    .defaultBean()
+                    .reserve(true)
+                    .priority(0)
                     .unremovable()
                     .scope(ApplicationScoped.class)
                     .addQualifier(storeNameQualifier)

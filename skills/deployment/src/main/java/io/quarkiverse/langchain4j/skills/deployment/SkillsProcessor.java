@@ -45,7 +45,8 @@ public class SkillsProcessor {
         beanProducer.produce(SyntheticBeanBuildItem
                 .configure(SkillsToolProvider.class)
                 .setRuntimeInit()
-                .defaultBean()
+                .reserve(true)
+                .priority(0)
                 .unremovable()
                 .scope(ApplicationScoped.class)
                 .types(SkillsToolProvider.class)

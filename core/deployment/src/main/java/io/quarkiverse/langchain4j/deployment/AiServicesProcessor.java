@@ -50,7 +50,9 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import jakarta.annotation.PreDestroy;
+import jakarta.annotation.Priority;
 import jakarta.enterprise.context.Dependent;
+import jakarta.enterprise.inject.Reserve;
 import jakarta.enterprise.inject.Vetoed;
 import jakarta.enterprise.inject.spi.DeploymentException;
 import jakarta.enterprise.util.AnnotationLiteral;
@@ -138,7 +140,6 @@ import io.quarkiverse.langchain4j.spi.DefaultMemoryIdProvider;
 import io.quarkiverse.langchain4j.spi.PromptTemplateFactoryContentFilterProvider;
 import io.quarkus.arc.Arc;
 import io.quarkus.arc.ArcContainer;
-import io.quarkus.arc.DefaultBean;
 import io.quarkus.arc.InstanceHandle;
 import io.quarkus.arc.deployment.AdditionalBeanBuildItem;
 import io.quarkus.arc.deployment.AnnotationsTransformerBuildItem;
@@ -768,7 +769,7 @@ public class AiServicesProcessor {
                     maxToolCallsPerResponse,
                     allowContinuousForcedToolCalling,
                     executeToolsConcurrently,
-                    // we need to make these @DefaultBean because there could be other CDI beans of the same type that need to take precedence
+                    // we need to make these reserve beans because there could be other CDI beans of the same type that need to take precedence
                     impliedRegisterAiServiceTarget.contains(declarativeAiServiceClassInfo.name()),
                     shouldThrowExceptionOnEventError,
                     storeRetrievedContentInChatMemory,
@@ -2167,7 +2168,8 @@ public class AiServicesProcessor {
                                     AnnotationInstance.builder(NAMED).add("value", matchingBI.getBeanName().get()).build());
                         }
                         if (matchingBI.isMakeDefaultBean()) {
-                            classCreator.addAnnotation(DefaultBean.class);
+                            classCreator.addAnnotation(Reserve.class);
+                            classCreator.addAnnotation(Priority.class).addValue("value", 0);
                         }
                     }
 

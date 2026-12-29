@@ -50,7 +50,8 @@ class WeaviateProcessor {
                     .types(ClassType.create(WeaviateEmbeddingStore.class),
                             ClassType.create(EmbeddingStore.class),
                             ParameterizedType.create(EmbeddingStore.class, ClassType.create(TextSegment.class)))
-                    .defaultBean()
+                    .reserve(true)
+                    .priority(0)
                     .setRuntimeInit()
                     .unremovable()
                     .scope(ApplicationScoped.class)
@@ -60,7 +61,8 @@ class WeaviateProcessor {
             beanProducer.produce(SyntheticBeanBuildItem
                     .configure(WEAVIATE_CLIENT)
                     .types(ClassType.create(WeaviateClient.class))
-                    .defaultBean()
+                    .reserve(true)
+                    .priority(0)
                     .setRuntimeInit()
                     .unremovable()
                     .scope(ApplicationScoped.class)
@@ -84,7 +86,8 @@ class WeaviateProcessor {
                             ClassType.create(EmbeddingStore.class),
                             ParameterizedType.create(EmbeddingStore.class, ClassType.create(TextSegment.class)))
                     .setRuntimeInit()
-                    .defaultBean()
+                    .reserve(true)
+                    .priority(0)
                     .unremovable()
                     .scope(ApplicationScoped.class)
                     .addQualifier(storeNameQualifier)
@@ -95,7 +98,8 @@ class WeaviateProcessor {
                     .configure(WEAVIATE_CLIENT)
                     .types(ClassType.create(WeaviateClient.class))
                     .setRuntimeInit()
-                    .defaultBean()
+                    .reserve(true)
+                    .priority(0)
                     .unremovable()
                     .scope(ApplicationScoped.class)
                     .addQualifier(storeNameQualifier)

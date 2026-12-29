@@ -64,7 +64,8 @@ public class CohereProcessor {
                         .types(ClassType.create(ScoringModel.class),
                                 ClassType.create(QuarkusCohereScoringModel.class))
                         .setRuntimeInit()
-                        .defaultBean()
+                        .reserve(true)
+                        .priority(0)
                         .unremovable()
                         .scope(ApplicationScoped.class)
                         .supplier(recorder.cohereScoringModelSupplier(configName));
