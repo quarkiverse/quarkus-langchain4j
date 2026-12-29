@@ -1,4 +1,4 @@
 :project-version: 2.1.0.CR1
-:langchain4j-version: 1.25.0
+:langchain4j-version: 1.26.0-SNAPSHOT
 :langchain4j-embeddings-version: ${langchain4j-embeddings.version}
 :examples-dir: ./../examples/
