@@ -2459,7 +2459,7 @@ public class AiServicesProcessor {
      *
      * @param classBased whether the AI service is a class, whose native and abstract methods are implemented
      */
-    static List<MethodInfo> methodsToImplement(ClassInfo iface, boolean classBased, IndexView index) {
+    public static List<MethodInfo> methodsToImplement(ClassInfo iface, boolean classBased, IndexView index) {
         List<MethodInfo> allMethods = new ArrayList<>(iface.methods());
         if (classBased) {
             allMethods.addAll(superclassMethods(iface, index));
