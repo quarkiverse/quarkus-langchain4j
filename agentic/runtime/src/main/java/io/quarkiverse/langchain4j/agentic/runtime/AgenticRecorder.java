@@ -54,6 +54,7 @@ public class AgenticRecorder {
 
     private static final Logger log = Logger.getLogger(AgenticRecorder.class);
     private static volatile Set<String> agentsWithMcpToolBox = Collections.emptySet();
+    private static volatile Set<String> agentsWithScopeStoreSupplier = Collections.emptySet();
     private static volatile Map<String, List<String>> agentsWithToolBox = Map.of();
     private static volatile Map<String, List<String>> agentsWithSkills = Map.of();
     private static volatile Set<String> leafAgentClassNames = Collections.emptySet();
@@ -132,6 +133,15 @@ public class AgenticRecorder {
     @StaticInit
     public void setAgentsWithMcpToolBox(Set<String> agentsWithMcpToolBox) {
         AgenticRecorder.agentsWithMcpToolBox = Collections.unmodifiableSet(agentsWithMcpToolBox);
+    }
+
+    /**
+     * @param classNames the names of the agent types that supply their own {@code AgenticScopeStore}, which takes
+     *        precedence over the bean
+     */
+    @StaticInit
+    public void setAgentsWithScopeStoreSupplier(Set<String> classNames) {
+        AgenticRecorder.agentsWithScopeStoreSupplier = Collections.unmodifiableSet(classNames);
     }
 
     @StaticInit
@@ -483,8 +493,8 @@ public class AgenticRecorder {
     /**
      * @param toolProviders the {@code ToolProvider} beans, for the agents with an MCP tool box
      * @param listeners the {@code AgentListener} beans, registered on every agent
-     * @param agenticScopeStores the {@code AgenticScopeStore} bean, if any, set on every agent orchestrating subagents;
-     *        langchain4j-agentic uses the one of the root agent
+     * @param agenticScopeStores the {@code AgenticScopeStore} bean, if any, set on every agent orchestrating subagents
+     *        that does not supply its own; langchain4j-agentic uses the one of the root agent
      * @param decisionModel the decision model of the decision agent whose bean is being created, {@code null} when
      *        it is provided by its {@code @DecisionModelSupplier} method or when the bean is not a decision agent
      */
@@ -502,7 +512,8 @@ public class AgenticRecorder {
                     agenticContext.agenticService().listener(listener);
                 }
                 // more than one store fails the build, unless one is selected with @Alternative and @Priority
-                if (agenticScopeStores.isResolvable()) {
+                if (!agentsWithScopeStoreSupplier.contains(agenticContext.agentServiceClass().getName())
+                        && agenticScopeStores.isResolvable()) {
                     agenticContext.agenticService().agenticScopeStore(agenticScopeStores.get());
                 }
                 return;

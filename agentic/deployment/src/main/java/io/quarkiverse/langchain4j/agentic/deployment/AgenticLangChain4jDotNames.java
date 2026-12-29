@@ -12,6 +12,7 @@ import dev.langchain4j.agentic.agent.ErrorContext;
 import dev.langchain4j.agentic.agent.ErrorRecoveryResult;
 import dev.langchain4j.agentic.declarative.ActivationCondition;
 import dev.langchain4j.agentic.declarative.AgentListenerSupplier;
+import dev.langchain4j.agentic.declarative.AgenticScopeStoreSupplier;
 import dev.langchain4j.agentic.declarative.BeforeCall;
 import dev.langchain4j.agentic.declarative.ChatMemoryProviderSupplier;
 import dev.langchain4j.agentic.declarative.ChatMemorySupplier;
@@ -35,6 +36,7 @@ import dev.langchain4j.agentic.declarative.ToolSearchStrategySupplier;
 import dev.langchain4j.agentic.declarative.ToolsSupplier;
 import dev.langchain4j.agentic.observability.AgentListener;
 import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.agentic.scope.AgenticScopeStore;
 import dev.langchain4j.agentic.scope.ResultWithAgenticScope;
 import dev.langchain4j.invocation.InvocationParameters;
 import dev.langchain4j.service.MemoryId;
@@ -72,6 +74,8 @@ public final class AgenticLangChain4jDotNames {
     public static final DotName ACTIVATION_CONDITION = DotName.createSimple(ActivationCondition.class.getName());
     public static final DotName AGENT_LISTENER = DotName.createSimple(AgentListener.class.getName());
     public static final DotName AGENT_LISTENER_SUPPLIER = DotName.createSimple(AgentListenerSupplier.class.getName());
+    public static final DotName AGENTIC_SCOPE_STORE = DotName.createSimple(AgenticScopeStore.class);
+    public static final DotName AGENTIC_SCOPE_STORE_SUPPLIER = DotName.createSimple(AgenticScopeStoreSupplier.class);
     public static final DotName CHAT_MEMORY_PROVIDER_SUPPLIER = DotName
             .createSimple(ChatMemoryProviderSupplier.class.getName());
     public static final DotName CHAT_MEMORY_SUPPLIER = DotName
@@ -130,7 +134,8 @@ public final class AgenticLangChain4jDotNames {
             CHAT_MODEL_SUPPLIER, STREAMING_CHAT_MODEL_SUPPLIER, CHAT_MEMORY_SUPPLIER, CHAT_MEMORY_PROVIDER_SUPPLIER,
             CONTENT_RETRIEVER_SUPPLIER, RETRIEVAL_AUGMENTER_SUPPLIER, TOOL_SUPPLIER, TOOL_PROVIDER_SUPPLIER,
             TOOL_SEARCH_STRATEGY_SUPPLIER,
-            AGENT_LISTENER_SUPPLIER, SYSTEM_MESSAGE_PROVIDER_SUPPLIER, USER_MESSAGE_PROVIDER_SUPPLIER,
+            AGENT_LISTENER_SUPPLIER, AGENTIC_SCOPE_STORE_SUPPLIER, SYSTEM_MESSAGE_PROVIDER_SUPPLIER,
+            USER_MESSAGE_PROVIDER_SUPPLIER,
             MCP_CLIENT_SUPPLIER, PLANNER_SUPPLIER, A2A_SERVER_URL_SUPPLIER, PARALLEL_EXECUTOR, DECISION_MODEL_SUPPLIER,
             DECISION_THRESHOLD_SUPPLIER,
             // workflow helpers
