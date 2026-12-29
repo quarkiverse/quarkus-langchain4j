@@ -15,14 +15,18 @@ import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.internal.JsonSchemaElementUtils;
 import dev.langchain4j.model.ModelProvider;
 import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.model.chat.listener.ChatModelListener;
 import dev.langchain4j.model.chat.request.ChatRequestParameters;
+import dev.langchain4j.model.chat.request.ResponseFormat;
+import dev.langchain4j.model.chat.request.ResponseFormatType;
 import dev.langchain4j.model.chat.response.CompleteToolCall;
 import dev.langchain4j.model.chat.response.PartialThinking;
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
 import dev.langchain4j.model.output.TokenUsage;
+import io.quarkiverse.langchain4j.QuarkusJsonCodecFactory;
 import io.smallrye.mutiny.Context;
 
 /**
@@ -68,6 +72,73 @@ public class OllamaStreamingChatLanguageModel implements StreamingChatModel {
     }
 
     /**
+     * The configured model options, with the sampling parameters that can be set per request (temperature, top-k, top-p,
+     * max output tokens, stop sequences) overridden by the request's effective parameters - like upstream
+     * {@code InternalOllamaHelper#toOllamaChatRequest} does.
+     */
+    private Options toOllamaOptions(ChatRequestParameters parameters) {
+        if (parameters == null) {
+            return options;
+        }
+        Double temperature = parameters.temperature();
+        Integer topK = parameters.topK();
+        Double topP = parameters.topP();
+        Integer maxOutputTokens = parameters.maxOutputTokens();
+        // the merged parameters carry an empty list when no stop sequences were set anywhere; keep the configured ones
+        List<String> stopSequences = parameters.stopSequences() == null || parameters.stopSequences().isEmpty() ? null
+                : parameters.stopSequences();
+        if (temperature == null && topK == null && topP == null && maxOutputTokens == null && stopSequences == null) {
+            return options;
+        }
+        Options.Builder builder = Options.builder();
+        if (options != null) {
+            builder.temperature(options.temperature())
+                    .topK(options.topK())
+                    .topP(options.topP())
+                    .repeatPenalty(options.repeatPenalty())
+                    .seed(options.seed())
+                    .numPredict(options.numPredict())
+                    .numCtx(options.numCtx())
+                    .stop(options.stop());
+            for (var additionalOption : options.getAdditionalOptions().entrySet()) {
+                builder.option(additionalOption.getKey(), additionalOption.getValue());
+            }
+        }
+        if (temperature != null) {
+            builder.temperature(temperature);
+        }
+        if (topK != null) {
+            builder.topK(topK);
+        }
+        if (topP != null) {
+            builder.topP(topP);
+        }
+        if (maxOutputTokens != null) {
+            // numPredict and maxOutputTokens are semantically identical
+            builder.numPredict(maxOutputTokens);
+        }
+        if (stopSequences != null) {
+            builder.stop(stopSequences);
+        }
+        return builder.build();
+    }
+
+    /**
+     * The request's response format as the Ollama {@code format} field ({@code json} or the JSON schema itself), falling
+     * back to the configured format when the request does not ask for one.
+     */
+    private String toOllamaFormat(ResponseFormat responseFormat) {
+        if (responseFormat == null || responseFormat.type() == ResponseFormatType.TEXT) {
+            return format;
+        }
+        if (responseFormat.jsonSchema() == null) {
+            return "json";
+        }
+        return QuarkusJsonCodecFactory.ObjectMapperHolder.MAPPER
+                .writeValueAsString(JsonSchemaElementUtils.toMap(responseFormat.jsonSchema().rootElement()));
+    }
+
+    /**
      * Exposes the configured listeners to the langchain4j {@code chat(...)} default methods, which take care of
      * notifying them (with the current invocation id, the per-call listener attributes and any globally
      * registered observability listeners) around {@code doChat(...)}.
@@ -108,12 +179,14 @@ public class OllamaStreamingChatLanguageModel implements StreamingChatModel {
         List<ToolSpecification> toolSpecifications = chatRequest.toolSpecifications();
         ensureNotEmpty(messages, "messages");
         var tools = (toolSpecifications != null && toolSpecifications.size() > 0) ? toTools(toolSpecifications) : null;
+        // already merged with defaultRequestParameters() by the chat(...) default methods, so these are the effective values
+        ChatRequestParameters parameters = chatRequest.parameters();
 
         ChatRequest request = ChatRequest.builder()
-                .model(model)
+                .model(parameters != null && parameters.modelName() != null ? parameters.modelName() : model)
                 .messages(toOllamaMessages(messages))
-                .options(options)
-                .format(format)
+                .options(toOllamaOptions(parameters))
+                .format(toOllamaFormat(parameters != null ? parameters.responseFormat() : null))
                 .think(think)
                 .tools(tools)
                 .stream(true)
