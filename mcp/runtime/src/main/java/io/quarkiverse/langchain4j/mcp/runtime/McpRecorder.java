@@ -37,6 +37,7 @@ import io.quarkus.runtime.RuntimeValue;
 import io.quarkus.runtime.ShutdownContext;
 import io.quarkus.runtime.annotations.Recorder;
 import io.quarkus.runtime.configuration.ConfigurationException;
+import io.quarkus.runtime.configuration.MemorySize;
 import io.quarkus.tls.TlsConfiguration;
 import io.quarkus.tls.TlsConfigurationRegistry;
 
@@ -79,6 +80,8 @@ public class McpRecorder {
                 }
                 Optional<TlsConfiguration> tlsConfiguration = resolveTlsConfiguration(runtimeConfig.tlsConfigurationName());
                 Optional<McpHeadersSupplier> mcpHeadersSupplier = resolveMcpHeadersSupplier();
+                // null leaves the default to LangChain4j
+                Integer maxMessageSize = resolveMaxMessageSize(key, runtimeConfig.maxMessageSize());
                 transport = switch (mcpTransportType) {
                     case STDIO -> {
                         List<String> command = runtimeConfig.command().orElseThrow(() -> new ConfigurationException(
@@ -101,6 +104,7 @@ public class McpRecorder {
                                 .logRequests(runtimeConfig.logRequests().orElse(false))
                                 .logResponses(runtimeConfig.logResponses().orElse(false))
                                 .httpClientBuilder(httpClientBuilder)
+                                .maxMessageSize(maxMessageSize)
                                 .timeout(runtimeConfig.toolExecutionTimeout());
                         Optional<McpHeadersSupplier> combinedHeaders = combineHeaders(runtimeConfig.header(),
                                 mcpHeadersSupplier);
@@ -125,6 +129,7 @@ public class McpRecorder {
                                 .logRequests(runtimeConfig.logRequests().orElse(false))
                                 .logResponses(runtimeConfig.logResponses().orElse(false))
                                 .sslContext(sslContext)
+                                .maxMessageSize(maxMessageSize)
                                 .timeout(runtimeConfig.toolExecutionTimeout())
                                 .build();
                     }
@@ -264,6 +269,19 @@ public class McpRecorder {
                 return headers;
             }
         });
+    }
+
+    private static Integer resolveMaxMessageSize(String key, Optional<MemorySize> maxMessageSize) {
+        if (maxMessageSize.isEmpty()) {
+            return null;
+        }
+        long bytes = maxMessageSize.get().asLongValue();
+        if (bytes <= 0 || bytes > Integer.MAX_VALUE) {
+            throw new ConfigurationException("The 'max-message-size' of the MCP client configuration named " + key
+                    + " must be greater than zero and at most " + Integer.MAX_VALUE + " bytes, but it is " + bytes
+                    + " bytes");
+        }
+        return (int) bytes;
     }
 
     private Optional<McpHeadersSupplier> resolveMcpHeadersSupplier() {

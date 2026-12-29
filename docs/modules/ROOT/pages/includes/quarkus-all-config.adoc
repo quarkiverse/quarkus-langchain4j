@@ -1167,6 +1167,31 @@ endif::add-copy-button-to-env-var[]
 |boolean
 |`+++false+++`
 
+a| [[quarkus-langchain4j-mcp_quarkus-langchain4j-mcp-client-name-max-message-size]] [.property-path]##link:#quarkus-langchain4j-mcp_quarkus-langchain4j-mcp-client-name-max-message-size[`+++quarkus.langchain4j.mcp."client-name".max-message-size+++`]##
+ifdef::add-copy-button-to-config-props[]
+config_property_copy_button:+++quarkus.langchain4j.mcp."client-name".max-message-size+++[]
+endif::add-copy-button-to-config-props[]
+
+
+[.description]
+--
+The maximum size of a single message received from the MCP server: the data of one event on an SSE stream (in a response or on the subsidiary channel), the whole body of any other HTTP response, or one WebSocket message. When the server sends a larger message, the transport closes the stream (or the WebSocket connection) and the pending requests fail. This keeps a misbehaving server from filling the memory of the application with an endless or huge message.
+
+The size is that of the JSON text, so binary content such as images, which is base64-encoded, takes about a third more than its raw size. The value must be greater than zero and at most 2147483647 bytes.
+
+This only applies to MCP clients using the streamable HTTP or WebSocket transport.
+
+
+ifdef::add-copy-button-to-env-var[]
+Environment variable: env_var_with_copy_button:+++QUARKUS_LANGCHAIN4J_MCP__CLIENT_NAME__MAX_MESSAGE_SIZE+++[]
+endif::add-copy-button-to-env-var[]
+ifndef::add-copy-button-to-env-var[]
+Environment variable: `+++QUARKUS_LANGCHAIN4J_MCP__CLIENT_NAME__MAX_MESSAGE_SIZE+++`
+endif::add-copy-button-to-env-var[]
+--
+|MemorySize link:#memory-size-note-anchor-all-config[icon:question-circle[title=More information about the MemorySize format]]
+|`+++20M+++`
+
 a| [[quarkus-langchain4j-mcp_quarkus-langchain4j-mcp-client-name-protocol-version]] [.property-path]##link:#quarkus-langchain4j-mcp_quarkus-langchain4j-mcp-client-name-protocol-version[`+++quarkus.langchain4j.mcp."client-name".protocol-version+++`]##
 ifdef::add-copy-button-to-config-props[]
 config_property_copy_button:+++quarkus.langchain4j.mcp."client-name".protocol-version+++[]
