@@ -8,9 +8,12 @@ import static dev.langchain4j.model.openai.internal.OpenAiUtils.aiMessageFrom;
 import static dev.langchain4j.model.openai.internal.OpenAiUtils.finishReasonFrom;
 import static dev.langchain4j.model.openai.internal.OpenAiUtils.toFunctions;
 import static dev.langchain4j.model.openai.internal.OpenAiUtils.toOpenAiMessages;
+import static dev.langchain4j.model.openai.internal.OpenAiUtils.toOpenAiToolChoice;
 import static dev.langchain4j.model.openai.internal.OpenAiUtils.toTools;
 import static dev.langchain4j.model.openai.internal.OpenAiUtils.tokenUsageFrom;
+import static io.quarkiverse.langchain4j.azure.openai.ChatRequestParametersUtil.getParallelToolCalls;
 import static io.quarkiverse.langchain4j.azure.openai.ChatRequestParametersUtil.getReasoningEffort;
+import static io.quarkiverse.langchain4j.azure.openai.ChatRequestParametersUtil.getResponseFormat;
 import static java.time.Duration.ofSeconds;
 
 import java.net.Proxy;
@@ -212,7 +215,7 @@ public class AzureOpenAiChatModel implements ChatModel {
                 .presencePenalty(getOrDefault(parameters.presencePenalty(), presencePenalty))
                 .frequencyPenalty(getOrDefault(parameters.frequencyPenalty(), frequencyPenalty))
                 .stop(isNullOrEmpty(parameters.stopSequences()) ? stop : parameters.stopSequences())
-                .responseFormat(responseFormat);
+                .responseFormat(getResponseFormat(parameters, responseFormat));
 
         if (usesV1Endpoint()) {
             // v1 endpoints have no deployment in the URL, so the deployment is selected through the model
@@ -221,7 +224,9 @@ public class AzureOpenAiChatModel implements ChatModel {
 
         if (toolSpecifications != null && !toolSpecifications.isEmpty()) {
             if (supportsTools()) {
-                requestBuilder.tools(toTools(toolSpecifications, false));
+                requestBuilder.tools(toTools(toolSpecifications, false))
+                        .toolChoice(toOpenAiToolChoice(parameters.toolChoice()))
+                        .parallelToolCalls(getParallelToolCalls(parameters));
             } else {
                 requestBuilder.functions(toFunctions(toolSpecifications));
             }
