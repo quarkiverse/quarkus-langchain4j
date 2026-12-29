@@ -12,6 +12,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 import java.util.function.BiFunction;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 
 import org.jboss.logging.Logger;
@@ -64,6 +65,14 @@ public class QuarkusToolExecutor implements ToolExecutor {
     }
 
     public interface Wrapper {
+
+        /**
+         * Whether this synchronous wrapper has no work to do for the given tool. Async execution must
+         * not silently bypass a wrapper that performs validation, tracing or other processing.
+         */
+        default boolean isNoOpFor(ToolMethodCreateInfo method) {
+            return false;
+        }
 
         ToolExecutionResult wrap(ToolExecutionRequest toolExecutionRequest, InvocationContext invocationContext,
                 BiFunction<ToolExecutionRequest, InvocationContext, ToolExecutionResult> fun, QuarkusToolExecutor executor);
@@ -129,12 +138,50 @@ public class QuarkusToolExecutor implements ToolExecutor {
         }
     }
 
+    boolean supportsAsyncExecution() {
+        return context.executionModel == ToolMethodCreateInfo.ExecutionModel.NON_BLOCKING;
+    }
+
+    @Override
+    public CompletableFuture<ToolExecutionResult> executeAsync(ToolExecutionRequest request,
+            InvocationContext invocationContext) {
+        try {
+            if (!supportsAsyncExecution()) {
+                return ToolExecutor.super.executeAsync(request, invocationContext);
+            }
+            ToolInvoker invoker = createInvokerInstance();
+            Object[] params = prepareArguments(request, invoker.methodMetadata(), invocationContext);
+            Object value = invokeTool(params, invoker);
+            Uni<?> result;
+            if (value instanceof Uni<?> uni) {
+                result = uni;
+            } else if (value instanceof CompletionStage<?> stage) {
+                result = Uni.createFrom().completionStage(stage);
+            } else {
+                return CompletableFuture.completedFuture(toToolExecutionResult(invoker, value));
+            }
+            return result.map(new Function<Object, ToolExecutionResult>() {
+                @Override
+                public ToolExecutionResult apply(Object item) {
+                    return toToolExecutionResult(invoker, item);
+                }
+            }).subscribeAsCompletionStage();
+        } catch (Throwable failure) {
+            // ToolExecutor requires failed futures even for argument errors and immediate tool failures.
+            return CompletableFuture.failedFuture(failure);
+        }
+    }
+
+    private Object invokeTool(Object[] params, ToolInvoker invokerInstance) throws Exception {
+        if (log.isDebugEnabled()) {
+            log.debugv("Attempting to invoke tool {0} with parameters {1}", context.tool, Arrays.toString(params));
+        }
+        return invokerInstance.invoke(context.tool, params);
+    }
+
     private ToolExecutionResult invoke(Object[] params, ToolInvoker invokerInstance) {
         try {
-            if (log.isDebugEnabled()) {
-                log.debugv("Attempting to invoke tool {0} with parameters {1}", context.tool, Arrays.toString(params));
-            }
-            Object invocationResult = invokerInstance.invoke(context.tool, params);
+            Object invocationResult = invokeTool(params, invokerInstance);
             if (invocationResult instanceof Uni<?>) {
                 if (io.vertx.core.Context.isOnEventLoopThread()) {
                     throw new BlockingToolNotAllowedException(
@@ -148,26 +195,30 @@ public class QuarkusToolExecutor implements ToolExecutor {
                 }
                 invocationResult = joinToolFuture(stage.toCompletableFuture());
             }
-            if (invocationResult instanceof ToolExecutionResult ter) {
-                // resultContents(), not resultText(): the latter throws when the tool returned image or
-                // multiple content elements, and debugv evaluates its arguments eagerly
-                log.debugv("Tool execution result passed through. result: {0} | resultContents: {1}", ter.result(),
-                        ter.resultContents());
-                return ter;
-            }
-            List<Content> resultContents = toContents(invocationResult);
-            if (resultContents != null) {
-                log.debugv("Tool execution result contents: {0}", resultContents);
-                return ToolExecutionResult.builder().result(invocationResult).resultContents(resultContents).build();
-            }
-            String result = handleResult(invokerInstance, invocationResult);
-            log.debugv("Tool execution result: {0}", result);
-            return ToolExecutionResult.builder().result(invocationResult).resultText(result).build();
+            return toToolExecutionResult(invokerInstance, invocationResult);
         } catch (Exception e) {
             sneakyThrow(e);
             // keep the compiler happy
             return null;
         }
+    }
+
+    private static ToolExecutionResult toToolExecutionResult(ToolInvoker invokerInstance, Object invocationResult) {
+        if (invocationResult instanceof ToolExecutionResult ter) {
+            // resultContents(), not resultText(): the latter throws when the tool returned image or
+            // multiple content elements, and debugv evaluates its arguments eagerly
+            log.debugv("Tool execution result passed through. result: {0} | resultContents: {1}", ter.result(),
+                    ter.resultContents());
+            return ter;
+        }
+        List<Content> resultContents = toContents(invocationResult);
+        if (resultContents != null) {
+            log.debugv("Tool execution result contents: {0}", resultContents);
+            return ToolExecutionResult.builder().result(invocationResult).resultContents(resultContents).build();
+        }
+        String result = handleResult(invokerInstance, invocationResult);
+        log.debugv("Tool execution result: {0}", result);
+        return ToolExecutionResult.builder().result(invocationResult).resultText(result).build();
     }
 
     private static <E extends Throwable> void sneakyThrow(Throwable e) throws E {

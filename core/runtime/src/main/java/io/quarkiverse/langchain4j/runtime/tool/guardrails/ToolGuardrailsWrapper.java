@@ -47,6 +47,11 @@ public class ToolGuardrailsWrapper implements QuarkusToolExecutor.Wrapper {
     }
 
     @Override
+    public boolean isNoOpFor(ToolMethodCreateInfo method) {
+        return method != null && !guardrailService.hasInputGuardrails(method) && !guardrailService.hasOutputGuardrails(method);
+    }
+
+    @Override
     public ToolExecutionResult wrap(
             ToolExecutionRequest toolExecutionRequest,
             InvocationContext invocationContext,
