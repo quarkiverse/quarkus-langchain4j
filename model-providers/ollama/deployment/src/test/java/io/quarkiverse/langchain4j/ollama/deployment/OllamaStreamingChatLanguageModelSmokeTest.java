@@ -60,6 +60,8 @@ public class OllamaStreamingChatLanguageModelSmokeTest {
     static final QuarkusExtensionTest unitTest = new QuarkusExtensionTest()
             .setArchiveProducer(() -> ShrinkWrap.create(JavaArchive.class).addClasses(Calculator.class))
             .overrideConfigKey("quarkus.langchain4j.mock-api.enabled", "true")
+            // thinking is only returned when asked for, as with the blocking model (see OllamaStreamingReturnThinking*Test)
+            .overrideConfigKey("quarkus.langchain4j.ollama.chat-model.model-options.return-thinking", "true")
             .overrideConfigKey("quarkus.langchain4j.devservices.enabled", "false");
 
     @Singleton
