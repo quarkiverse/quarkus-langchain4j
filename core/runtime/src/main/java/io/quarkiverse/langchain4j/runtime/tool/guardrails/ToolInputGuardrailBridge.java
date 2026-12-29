@@ -20,6 +20,7 @@ import dev.langchain4j.service.guardrail.GuardedToolInput;
 import dev.langchain4j.service.guardrail.ToolGuardrailStage;
 import dev.langchain4j.service.tool.AiServiceTool;
 import dev.langchain4j.service.tool.ToolExecutionResult;
+import dev.langchain4j.service.tool.ToolExecutor;
 import io.quarkiverse.langchain4j.guardrails.ToolGuardrailException;
 import io.quarkiverse.langchain4j.guardrails.ToolInvocationContext;
 import io.quarkiverse.langchain4j.runtime.BlockingToolNotAllowedException;
@@ -35,6 +36,9 @@ import io.quarkus.arc.Arc;
  * tool given to {@link #bind(AiServiceTool)} with any other executor than an {@link InputGuardedToolExecutor} keeps
  * its input guardrails there too.
  * <p>
+ * The guardrails of LangChain4j that a tool provider sets on an {@link AiServiceTool} run too, with the tool guardrail
+ * service of LangChain4j: the input ones after the ones of the extension, the output ones around the tool.
+ * <p>
  * Temporary: it goes away when the tool guardrails of LangChain4j replace the ones of the extension.
  */
 public final class ToolInputGuardrailBridge implements dev.langchain4j.service.guardrail.ToolGuardrailService {
@@ -42,6 +46,9 @@ public final class ToolInputGuardrailBridge implements dev.langchain4j.service.g
     public static final ToolInputGuardrailBridge INSTANCE = new ToolInputGuardrailBridge();
 
     private static final Logger log = Logger.getLogger(ToolInputGuardrailBridge.class);
+
+    // created on first use: its configuration creates a prompt template, which must not happen when a native image is built
+    private volatile dev.langchain4j.service.guardrail.ToolGuardrailService langChain4jGuardrailService;
 
     private ToolInputGuardrailBridge() {
     }
@@ -62,7 +69,30 @@ public final class ToolInputGuardrailBridge implements dev.langchain4j.service.g
             methodCreateInfo = inputGuardedToolExecutor.delegate().getMethodCreateInfo();
         }
         return new Key(tool.toolSpecification(), tool.toolSource(),
-                hasInputGuardrails(methodCreateInfo) ? methodCreateInfo : null);
+                hasInputGuardrails(methodCreateInfo) ? methodCreateInfo : null, langChain4jKey(tool));
+    }
+
+    private ToolKey langChain4jKey(AiServiceTool tool) {
+        if (tool.toolInputGuardrails().isEmpty() && tool.toolOutputGuardrails().isEmpty()) {
+            return null;
+        }
+        // the key does not need the executor, which LangChain4j would only search for annotations
+        return langChain4jGuardrailService().bind(tool.toBuilder().toolExecutor(UnusedToolExecutor.INSTANCE).build());
+    }
+
+    private dev.langchain4j.service.guardrail.ToolGuardrailService langChain4jGuardrailService() {
+        dev.langchain4j.service.guardrail.ToolGuardrailService service = langChain4jGuardrailService;
+        if (service == null) {
+            synchronized (this) {
+                service = langChain4jGuardrailService;
+                if (service == null) {
+                    service = dev.langchain4j.service.guardrail.ToolGuardrailService
+                            .builder(ToolInputGuardrailBridge.class).build();
+                    langChain4jGuardrailService = service;
+                }
+            }
+        }
+        return service;
     }
 
     @Override
@@ -76,25 +106,39 @@ public final class ToolInputGuardrailBridge implements dev.langchain4j.service.g
 
     @Override
     public boolean hasInputGuardrails(ToolKey key) {
-        return key(key).methodCreateInfo != null;
+        Key bridgeKey = key(key);
+        return bridgeKey.methodCreateInfo != null || (bridgeKey.langChain4jKey != null
+                && langChain4jGuardrailService().hasInputGuardrails(bridgeKey.langChain4jKey));
     }
 
     @Override
     public boolean hasOutputGuardrails(ToolKey key) {
-        key(key);
-        return false;
+        ToolKey langChain4jKey = key(key).langChain4jKey;
+        return langChain4jKey != null && langChain4jGuardrailService().hasOutputGuardrails(langChain4jKey);
     }
 
     @Override
     public GuardedToolInput guardInput(ToolKey key, ToolExecutionRequest request, GuardrailRequestParams requestParams) {
-        ToolMethodCreateInfo methodCreateInfo = key(key).methodCreateInfo;
-        if (methodCreateInfo == null) {
+        Key bridgeKey = key(key);
+        if (bridgeKey.methodCreateInfo == null && bridgeKey.langChain4jKey == null) {
             return GuardedToolInput.passed(request);
         }
         if (io.vertx.core.Context.isOnEventLoopThread()) {
             throw new BlockingToolNotAllowedException(
                     "Cannot execute guardrails tools on the event loop thread. Make sure your tool function is marked or detected as blocking.");
         }
+        GuardedToolInput input = bridgeKey.methodCreateInfo != null
+                ? guardInput(bridgeKey.methodCreateInfo, request, requestParams)
+                : GuardedToolInput.passed(request);
+        if (!input.passed() || bridgeKey.langChain4jKey == null) {
+            return input;
+        }
+        return langChain4jGuardrailService().guardInput(bridgeKey.langChain4jKey, input.toolExecutionRequest(),
+                requestParams);
+    }
+
+    private static GuardedToolInput guardInput(ToolMethodCreateInfo methodCreateInfo, ToolExecutionRequest request,
+            GuardrailRequestParams requestParams) {
         try {
             return GuardedToolInput.passed(guardrailService().executeInputGuardrails(request, methodCreateInfo,
                     new ToolInvocationContext(requestParams.invocationContext())));
@@ -130,7 +174,11 @@ public final class ToolInputGuardrailBridge implements dev.langchain4j.service.g
     public GuardedToolExecution executeToolAndOutputGuardrails(ToolKey key, ToolExecutionRequest request,
             ToolExecutionRequest guardedRequest, GuardrailRequestParams requestParams,
             Function<ToolExecutionRequest, ToolExecutionResult> tool) {
-        key(key);
+        ToolKey langChain4jKey = key(key).langChain4jKey;
+        if (langChain4jKey != null) {
+            return langChain4jGuardrailService().executeToolAndOutputGuardrails(langChain4jKey, request, guardedRequest,
+                    requestParams, tool);
+        }
         return guardedExecution(guardedRequest, tool.apply(guardedRequest));
     }
 
@@ -140,7 +188,11 @@ public final class ToolInputGuardrailBridge implements dev.langchain4j.service.g
             Function<ToolExecutionRequest, CompletableFuture<ToolExecutionResult>> tool) {
         CompletableFuture<ToolExecutionResult> toolResult;
         try {
-            key(key);
+            ToolKey langChain4jKey = key(key).langChain4jKey;
+            if (langChain4jKey != null) {
+                return langChain4jGuardrailService().executeToolAndOutputGuardrailsAsync(langChain4jKey, request,
+                        guardedRequest, requestParams, tool);
+            }
             toolResult = tool.apply(guardedRequest);
         } catch (RuntimeException e) {
             return CompletableFuture.failedFuture(e);
@@ -207,8 +259,19 @@ public final class ToolInputGuardrailBridge implements dev.langchain4j.service.g
 
     /**
      * @param methodCreateInfo the tool method whose input guardrails run with this key, or {@code null} if none do
+     * @param langChain4jKey the key of the guardrails set on the {@link AiServiceTool}, or {@code null} if it has none
      */
     private record Key(ToolSpecification toolSpecification, ToolSource toolSource,
-            ToolMethodCreateInfo methodCreateInfo) implements ToolKey {
+            ToolMethodCreateInfo methodCreateInfo, ToolKey langChain4jKey) implements ToolKey {
+    }
+
+    private static final class UnusedToolExecutor implements ToolExecutor {
+
+        private static final UnusedToolExecutor INSTANCE = new UnusedToolExecutor();
+
+        @Override
+        public String execute(ToolExecutionRequest request, Object memoryId) {
+            throw new UnsupportedOperationException("The tool guardrails do not run the tool with this executor");
+        }
     }
 }
