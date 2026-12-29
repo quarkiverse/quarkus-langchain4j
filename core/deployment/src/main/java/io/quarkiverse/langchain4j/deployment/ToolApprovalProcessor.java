@@ -217,11 +217,12 @@ public class ToolApprovalProcessor {
 
     /**
      * The name of a tool that requires approval among the tools the method gives the model: the ones of its
-     * {@code @ToolBox} if it has one, the ones of the AI service otherwise. {@code null} when there is none.
+     * {@code @ToolBox} if it has one, the ones of the AI service otherwise, and the ones of its {@code @SkillToolBox}es.
+     * {@code null} when there is none.
      */
     private static String toolRequiringApproval(MethodInfo method, Set<String> serviceToolClasses,
             Map<String, List<String>> toolsRequiringApproval, IndexView index) {
-        Set<String> toolClasses = serviceToolClasses;
+        Set<String> toolClasses = new HashSet<>(serviceToolClasses);
         AnnotationInstance toolBox = method.declaredAnnotation(AiServicesProcessor.TOOLBOX);
         if (toolBox != null) {
             toolClasses = new HashSet<>();
@@ -230,6 +231,11 @@ public class ToolApprovalProcessor {
                 for (Type toolClass : value.asClassArray()) {
                     toolClasses.add(toolClass.name().toString());
                 }
+            }
+        }
+        for (Set<DotName> skillToolClasses : SkillToolBoxProcessor.skillToolClasses(method).values()) {
+            for (DotName skillToolClass : skillToolClasses) {
+                toolClasses.add(skillToolClass.toString());
             }
         }
         for (String toolClass : toolClasses) {

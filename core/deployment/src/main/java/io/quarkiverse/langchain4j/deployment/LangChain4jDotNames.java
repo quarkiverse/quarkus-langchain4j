@@ -167,6 +167,8 @@ public class LangChain4jDotNames {
             RegisterAiService.DefaultChatMemoryFlushStrategySupplier.class);
 
     static final DotName SKILLS = DotName.createSimple("io.quarkiverse.langchain4j.skills.Skills");
+    static final DotName SKILL_TOOL_BOX = DotName.createSimple("io.quarkiverse.langchain4j.skills.SkillToolBox");
+    static final DotName SKILL_TOOL_BOXES = DotName.createSimple("io.quarkiverse.langchain4j.skills.SkillToolBoxes");
     static final DotName SKILLS_CONFIGURATOR = DotName
             .createSimple("io.quarkiverse.langchain4j.runtime.skills.SkillsConfigurator");
 

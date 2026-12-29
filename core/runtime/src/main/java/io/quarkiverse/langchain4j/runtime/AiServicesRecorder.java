@@ -5,6 +5,7 @@ import static io.quarkiverse.langchain4j.QuarkusAiServicesFactory.InstanceHolder
 import java.lang.reflect.InvocationTargetException;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
@@ -14,14 +15,17 @@ import jakarta.enterprise.inject.Instance;
 import jakarta.enterprise.util.AnnotationLiteral;
 import jakarta.enterprise.util.TypeLiteral;
 
+import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.memory.chat.ChatMemoryProvider;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.model.image.ImageModel;
 import dev.langchain4j.model.moderation.ModerationModel;
 import dev.langchain4j.rag.RetrievalAugmentor;
+import dev.langchain4j.service.tool.AiServiceTool;
 import dev.langchain4j.service.tool.ToolArgumentsErrorHandler;
 import dev.langchain4j.service.tool.ToolExecutionErrorHandler;
+import dev.langchain4j.service.tool.ToolExecutor;
 import dev.langchain4j.service.tool.ToolProvider;
 import dev.langchain4j.service.tool.policy.ToolCallApprover;
 import dev.langchain4j.service.tool.policy.ToolCallPolicy;
@@ -96,6 +100,55 @@ public class AiServicesRecorder {
         return methodCreateInfo;
     }
 
+    /**
+     * The tools of the {@code @SkillToolBox}es of the method by skill name, resolved the first time the method is called.
+     */
+    public static Map<String, List<AiServiceTool>> skillTools(AiServiceMethodCreateInfo methodCreateInfo) {
+        Map<String, List<AiServiceTool>> skillTools = methodCreateInfo.getSkillTools();
+        if (skillTools != null) {
+            return skillTools;
+        }
+        synchronized (methodCreateInfo) {
+            skillTools = methodCreateInfo.getSkillTools();
+            if (skillTools == null) {
+                skillTools = new LinkedHashMap<>();
+                for (Map.Entry<String, Map<String, AnnotationLiteral<?>>> entry : methodCreateInfo.getSkillToolClassInfo()
+                        .entrySet()) {
+                    List<ToolSpecification> specifications = new ArrayList<>();
+                    Map<String, ToolExecutor> executors = new HashMap<>();
+                    ToolsRecorder.populateToolMetadata(toolBeans(entry.getValue()), specifications, executors);
+                    List<AiServiceTool> tools = new ArrayList<>(specifications.size());
+                    for (ToolSpecification specification : specifications) {
+                        tools.add(ToolApprovalSupport.aiServiceTool(specification, executors.get(specification.name()), null));
+                    }
+                    skillTools.put(entry.getKey(), tools);
+                }
+                methodCreateInfo.setSkillTools(skillTools);
+            }
+            return skillTools;
+        }
+    }
+
+    private static List<Object> toolBeans(Map<String, AnnotationLiteral<?>> toolsClassInfo) {
+        List<Object> toolBeans = new ArrayList<>(toolsClassInfo.size());
+        for (Map.Entry<String, AnnotationLiteral<?>> entry : toolsClassInfo.entrySet()) {
+            Class<?> toolClass;
+            try {
+                toolClass = Thread.currentThread().getContextClassLoader().loadClass(entry.getKey());
+            } catch (ClassNotFoundException e) {
+                throw new IllegalStateException(e);
+            }
+            AnnotationLiteral<?> qualifier = entry.getValue();
+            Object tool = qualifier != null ? Arc.container().instance(toolClass, qualifier).get()
+                    : Arc.container().instance(toolClass).get();
+            if (tool == null) {
+                throw new IllegalStateException("Unknown tool: " + entry.getKey());
+            }
+            toolBeans.add(tool);
+        }
+        return toolBeans;
+    }
+
     public static void populateToolMetadata(AiServiceMethodCreateInfo methodCreateInfo) {
         Map<String, AnnotationLiteral<?>> toolsClassInfo = methodCreateInfo.getToolClassInfo();
         if ((toolsClassInfo != null) && !toolsClassInfo.isEmpty()) {
@@ -103,29 +156,8 @@ public class AiServicesRecorder {
             if (methodCreateInfo.getToolSpecifications().isEmpty()) {
                 synchronized (methodCreateInfo.getToolSpecifications()) {
                     if (methodCreateInfo.getToolSpecifications().isEmpty()) {
-                        try {
-                            List<Object> objectWithTools = new ArrayList<>(toolsClassInfo.size());
-                            for (var entry : toolsClassInfo.entrySet()) {
-                                AnnotationLiteral<?> qualifier = entry.getValue();
-                                Object tool;
-                                if (qualifier != null) {
-                                    tool = Arc.container().instance(
-                                            Thread.currentThread().getContextClassLoader().loadClass(entry.getKey()),
-                                            qualifier).get();
-                                } else {
-                                    tool = Arc.container().instance(
-                                            Thread.currentThread().getContextClassLoader().loadClass(entry.getKey())).get();
-                                }
-                                if (tool == null) {
-                                    throw new IllegalStateException("Unknown tool: " + entry.getKey());
-                                }
-                                objectWithTools.add(tool);
-                            }
-                            ToolsRecorder.populateToolMetadata(objectWithTools, methodCreateInfo.getToolSpecifications(),
-                                    methodCreateInfo.getToolExecutors());
-                        } catch (ClassNotFoundException e) {
-                            throw new IllegalStateException(e);
-                        }
+                        ToolsRecorder.populateToolMetadata(toolBeans(toolsClassInfo),
+                                methodCreateInfo.getToolSpecifications(), methodCreateInfo.getToolExecutors());
                     }
                 }
             }

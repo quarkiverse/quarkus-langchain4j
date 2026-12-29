@@ -144,6 +144,30 @@ public interface TravelService {
 <2> Method-level overrides: only `adventure-trip` is available here.
 <3> No method-level annotation: inherits all skills from the class.
 
+=== Giving a skill its own tools
+
+Use `@SkillToolBox` (`io.quarkiverse.langchain4j.skills.SkillToolBox`) on an AI service method to declare tools that belong to a skill.
+The LLM only sees these tools after it has activated the skill:
+
+[source,java]
+----
+@RegisterAiService
+public interface TravelService {
+
+    @Skills({ "book-hotel", "book-flight" })
+    @SkillToolBox(skill = "book-hotel", tools = HotelTools.class) // <1>
+    @SkillToolBox(skill = "book-flight", tools = FlightTools.class)
+    String plan(@UserMessage String request);
+}
+----
+<1> `HotelTools` is a CDI bean with `@Tool` methods. Its tools are offered once `book-hotel` is activated.
+
+The skill must be one of the `@Skills` of the method, or of the AI service if the method has none.
+The build fails if it is not, or if a tool of a skill has the same name as another tool of the method.
+A name that does not match any loaded skill makes the application fail at startup.
+
+NOTE: `@SkillToolBox` applies only to the annotated method, and is not supported on `@Agent` methods.
+
 === With `@Agent`
 
 Place `@Skills` on the `@Agent`-annotated method:
@@ -183,6 +207,11 @@ public class MySkillsConfigurator implements SkillsConfigurator {
     }
 
     @Override
+    public ToolProvider createToolProvider(List<String> skillNames, Map<String, List<AiServiceTool>> skillTools) { // <2>
+        return delegate.createToolProvider(skillNames, skillTools);
+    }
+
+    @Override
     public String formatAvailableSkills(List<String> skillNames) {
         return delegate.formatAvailableSkills(skillNames);
     }
@@ -197,6 +226,7 @@ public class MySkillsConfigurator implements SkillsConfigurator {
 }
 ----
 <1> You can inject and delegate to the default implementation to reuse its tool provider and formatting logic.
+<2> Only needed when the application uses `@SkillToolBox`.
 
 == Using the `SkillsToolProvider`
 
