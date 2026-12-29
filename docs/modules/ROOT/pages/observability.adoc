@@ -527,6 +527,107 @@ quarkus.otel.resource.attributes=project_name=${FI_PROJECT_NAME},project_type=ob
 
 Run the same AI service example shown above and open your project in Future AGI Observe.
 
+=== Agnost AI
+
+You can also send Quarkus LangChain4j traces to https://agnost.ai[Agnost AI] via OpenTelemetry. Agnost AI groups the model and tool spans into conversations and users, with the prompt, completion, tool arguments and tool result of each step. The https://docs.agnost.ai/otel[Agnost AI OpenTelemetry guide] lists the attributes it reads.
+
+==== Step 1: Enable OpenTelemetry in Quarkus LangChain4j
+
+Add the `quarkus-opentelemetry` dependency and turn on the content of model and tool spans (all off by default):
+
+[source,properties]
+----
+quarkus.langchain4j.tracing.include-prompt=true
+quarkus.langchain4j.tracing.include-completion=true
+quarkus.langchain4j.tracing.include-tool-arguments=true
+quarkus.langchain4j.tracing.include-tool-result=true
+----
+
+==== Step 2: Configure the Agnost AI OTLP endpoint and header
+
+Quarkus appends `/v1/traces` to the endpoint, so the value is the host only. The `X-Agnost-Project-ID` header carries the project ID from the Agnost AI dashboard (Settings > General). With `AGNOST_PROJECT_ID` set in your environment:
+
+[source,properties]
+----
+quarkus.otel.exporter.otlp.traces.protocol=http/protobuf
+quarkus.otel.exporter.otlp.traces.endpoint=https://otel.agnost.ai
+quarkus.otel.exporter.otlp.traces.headers=X-Agnost-Project-ID=${AGNOST_PROJECT_ID}
+quarkus.otel.traces.sampler.arg=1.0
+----
+
+The last line sends every trace. The default sampler of Quarkus keeps only a fraction of the traces, so most conversations would be missing.
+
+==== Step 3: Group the spans by conversation and user
+
+Agnost AI groups spans by the `gen_ai.conversation.id` attribute and attributes them to the `user.id` attribute. Without them, each trace shows up as its own conversation. A `SpanProcessor` bean can copy both values from the OpenTelemetry context onto every span that starts inside an AI service call:
+
+[source,java]
+----
+import io.opentelemetry.api.trace.SpanKind;
+import io.opentelemetry.context.Context;
+import io.opentelemetry.context.ContextKey;
+import io.opentelemetry.sdk.trace.ReadWriteSpan;
+import io.opentelemetry.sdk.trace.ReadableSpan;
+import io.opentelemetry.sdk.trace.SpanProcessor;
+import jakarta.enterprise.context.ApplicationScoped;
+
+@ApplicationScoped
+public class ConversationSpanProcessor implements SpanProcessor {
+
+    public static final ContextKey<String> CONVERSATION_ID = ContextKey.named("gen_ai.conversation.id");
+    public static final ContextKey<String> USER_ID = ContextKey.named("user.id");
+
+    @Override
+    public void onStart(Context parentContext, ReadWriteSpan span) {
+        if (span.getKind() == SpanKind.CLIENT) {
+            return; // leave out the HTTP calls to the model provider
+        }
+        String conversationId = parentContext.get(CONVERSATION_ID);
+        if (conversationId != null) {
+            span.setAttribute("gen_ai.conversation.id", conversationId);
+        }
+        String userId = parentContext.get(USER_ID);
+        if (userId != null) {
+            span.setAttribute("user.id", userId);
+        }
+    }
+
+    @Override
+    public boolean isStartRequired() {
+        return true;
+    }
+
+    @Override
+    public void onEnd(ReadableSpan span) {
+    }
+
+    @Override
+    public boolean isEndRequired() {
+        return false;
+    }
+}
+----
+
+Then make the IDs of the current request current around the AI service call, for example with an AI service that takes a `@MemoryId`:
+
+[source,java]
+----
+@GET
+public String chat(@QueryParam("sessionId") String sessionId, @QueryParam("userId") String userId,
+        @QueryParam("message") String message) {
+    try (Scope ignored = Context.current()
+            .with(ConversationSpanProcessor.CONVERSATION_ID, sessionId)
+            .with(ConversationSpanProcessor.USER_ID, userId)
+            .makeCurrent()) {
+        return assistant.chat(sessionId, message);
+    }
+}
+----
+
+==== Step 4: Run a test AI operation
+
+Run an AI service with a tool, then open the project in the https://app.agnost.ai[Agnost AI dashboard]. Each conversation contains the AI service span, the model calls and the tool calls of every request made with the same conversation ID.
+
 == Auditing
 
 :langchain4j-observability-url: https://docs.langchain4j.dev/tutorials/observability
