@@ -1574,7 +1574,7 @@ public interface RefundApprover {
 
 CDI parameters can be declared on the methods annotated with:
 
-* any supplier annotation: `@ChatModelSupplier`, `@StreamingChatModelSupplier`, `@ChatMemorySupplier`, `@ChatMemoryProviderSupplier`, `@ToolsSupplier`, `@ToolProviderSupplier`, `@ContentRetrieverSupplier`, `@RetrievalAugmentorSupplier`, `@AgentListenerSupplier`, `@SystemMessageProviderSupplier`, `@UserMessageProviderSupplier`, `@McpClientSupplier`, `@PlannerSupplier`, `@A2AServerUrlSupplier`, `@ParallelExecutor`, `@DecisionModelSupplier` and `@DecisionThresholdSupplier`
+* any supplier annotation: `@ChatModelSupplier`, `@StreamingChatModelSupplier`, `@ChatMemorySupplier`, `@ChatMemoryProviderSupplier`, `@ToolsSupplier`, `@ToolProviderSupplier`, `@HallucinatedToolNameStrategySupplier`, `@ContentRetrieverSupplier`, `@RetrievalAugmentorSupplier`, `@AgentListenerSupplier`, `@SystemMessageProviderSupplier`, `@UserMessageProviderSupplier`, `@McpClientSupplier`, `@PlannerSupplier`, `@A2AServerUrlSupplier`, `@ParallelExecutor`, `@DecisionModelSupplier` and `@DecisionThresholdSupplier`
 * `@ExitCondition`, `@ActivationCondition`, `@Output`, `@BeforeCall`, `@ErrorHandler`, `@SupervisorRequest` and `@A2AClientCustomizer`
 * `@Agent`, on the `static` method of a non-AI agent, and `@HumanInTheLoop`
 
@@ -1616,6 +1616,7 @@ Quarkus validates agent configurations at build time, catching errors before the
 * An agent can't have more than one `@ActivationCondition` without a value, counting the ones it inherits from its superclasses and interfaces
 * A `static` `@ActivationCondition` method must be `public`, on the agent and on its supertypes: LangChain4j silently ignores any other one
 * `@ErrorHandler` methods must take `ErrorContext` and return `ErrorRecoveryResult`
+* `@HallucinatedToolNameStrategySupplier` methods must take `ToolExecutionRequest` and return `ToolExecutionResultMessage`, and can only be declared on AI agents
 * `@BeforeCall` methods must take `AgenticScope` and `@ChatMemoryProviderSupplier` methods must take the memory id as an `Object`
 * `@ParallelExecutor` methods must return `Executor`, and neither they nor `@A2AServerUrlSupplier` methods can have parameters
 * In all the rules above, the parameters annotated with `@CdiBean` or with a CDI qualifier are not counted, and each of them must resolve to exactly one bean
@@ -1698,6 +1699,11 @@ Quarkus validates agent configurations at build time, catching errors before the
 |helper method
 |Provides per-agent `ChatModel`.
 |Values from the `AgenticScope`, and CDI beans.
+
+|`@HallucinatedToolNameStrategySupplier`
+|helper method
+|Answers the calls of an AI agent to a tool that doesn't exist, instead of failing the agent (takes `ToolExecutionRequest`, returns `ToolExecutionResultMessage`).
+|The `ToolExecutionRequest`, and CDI beans.
 
 |`@SupervisorRequest`
 |helper method
