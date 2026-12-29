@@ -8,6 +8,9 @@ import java.util.Optional;
 import io.quarkus.runtime.annotations.ConfigDocDefault;
 import io.quarkus.runtime.annotations.ConfigDocMapKey;
 import io.quarkus.runtime.annotations.ConfigGroup;
+import io.quarkus.runtime.configuration.MemorySize;
+import io.quarkus.runtime.configuration.MemorySizeConverter;
+import io.smallrye.config.WithConverter;
 import io.smallrye.config.WithDefault;
 
 @ConfigGroup
@@ -163,6 +166,21 @@ public interface McpClientRuntimeConfig {
      */
     @WithDefault("false")
     boolean subsidiaryChannel();
+
+    /**
+     * The maximum size of a single message received from the MCP server: one event of an SSE stream
+     * (in a response or on the subsidiary channel), the whole body of any other HTTP response, or one WebSocket
+     * message. When the server sends a larger message, the transport closes the stream (or the WebSocket
+     * connection) and the pending requests fail. This keeps a misbehaving server from filling the memory of the
+     * application with an endless or huge message.
+     * <p>
+     * The size is that of the JSON text, so binary content such as images, which is base64-encoded, takes about
+     * a third more than its raw size. The value must be greater than zero and at most 2147483647 bytes.
+     * <p>
+     * This only applies to MCP clients using the streamable HTTP or WebSocket transport.
+     */
+    @ConfigDocDefault("20M")
+    Optional<@WithConverter(MemorySizeConverter.class) MemorySize> maxMessageSize();
 
     /**
      * The MCP protocol version to use. If not set, the client will auto-detect

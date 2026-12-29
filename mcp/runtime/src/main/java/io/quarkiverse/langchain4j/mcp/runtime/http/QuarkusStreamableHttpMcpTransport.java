@@ -1,6 +1,7 @@
 package io.quarkiverse.langchain4j.mcp.runtime.http;
 
 import static dev.langchain4j.internal.Utils.getOrDefault;
+import static dev.langchain4j.internal.ValidationUtils.ensureGreaterThanZero;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
 import java.io.IOException;
@@ -14,7 +15,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
@@ -40,9 +40,7 @@ import io.quarkiverse.langchain4j.mcp.auth.McpAuthenticationException;
 import io.quarkiverse.langchain4j.mcp.auth.McpClientAuthProvider;
 import io.smallrye.mutiny.Uni;
 import io.smallrye.mutiny.infrastructure.Infrastructure;
-import io.vertx.core.Handler;
 import io.vertx.core.MultiMap;
-import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpClient;
 import io.vertx.core.http.HttpMethod;
 import io.vertx.core.http.RequestOptions;
@@ -51,6 +49,7 @@ public class QuarkusStreamableHttpMcpTransport implements McpTransport {
 
     private static final Logger log = Logger.getLogger(QuarkusStreamableHttpMcpTransport.class);
     private static final long DEFAULT_SUBSIDIARY_RETRY_MS = 5000;
+    private static final int DEFAULT_MAX_MESSAGE_SIZE = 20 * 1024 * 1024;
     private final String url;
     private final Duration timeout;
     private final boolean logResponses;
@@ -73,6 +72,7 @@ public class QuarkusStreamableHttpMcpTransport implements McpTransport {
 
     // Subsidiary SSE channel fields
     private final boolean subsidiaryChannelEnabled;
+    private final int maxMessageSize;
     private volatile boolean subsidiaryChannelEstablished;
     private final AtomicReference<String> subsidiaryLastEventId = new AtomicReference<>();
     private final AtomicLong subsidiaryRetryMs = new AtomicLong(DEFAULT_SUBSIDIARY_RETRY_MS);
@@ -84,6 +84,8 @@ public class QuarkusStreamableHttpMcpTransport implements McpTransport {
         this.logRequests = builder.logRequests;
         this.logResponses = builder.logResponses;
         this.subsidiaryChannelEnabled = builder.subsidiaryChannelEnabled;
+        this.maxMessageSize = ensureGreaterThanZero(getOrDefault(builder.maxMessageSize, DEFAULT_MAX_MESSAGE_SIZE),
+                "maxMessageSize");
         if (builder.mcpClientAuthProvider != null) {
             this.mcpClientAuthProvider = builder.mcpClientAuthProvider;
         } else {
@@ -273,10 +275,19 @@ public class QuarkusStreamableHttpMcpTransport implements McpTransport {
                                     if (id != null && contentType != null && contentType.contains("text/event-stream")) {
                                         // the server has started an SSE channel
                                         var httpResponse = response.result();
-                                        httpResponse.handler(createSseBufferHandler(eventStr -> {
-                                            SseEvent<String> sseEvent = parseSseEvent(eventStr);
-                                            sseSubscriber.accept(sseEvent);
-                                        }));
+                                        httpResponse.handler(new SseEventSplitter(maxMessageSize) {
+                                            @Override
+                                            protected void onEvent(String eventStr) {
+                                                SseEvent<String> sseEvent = parseSseEvent(eventStr);
+                                                sseSubscriber.accept(sseEvent);
+                                            }
+
+                                            @Override
+                                            protected void onEventTooLarge() {
+                                                future.completeExceptionally(messageTooLarge());
+                                                httpResponse.request().reset();
+                                            }
+                                        });
                                         future.whenComplete((r, t) -> {
                                             if (future.isCancelled()) {
                                                 httpResponse.request().reset();
@@ -290,18 +301,27 @@ public class QuarkusStreamableHttpMcpTransport implements McpTransport {
                                             // the server accepted it
                                             future.complete(null);
                                         }
-                                        response.result().bodyHandler(bodyBuffer -> {
-                                            try {
-                                                String responseString = bodyBuffer.toString();
-                                                JsonNode node = objectMapper.readTree(responseString);
-                                                if (logResponses) {
-                                                    log.info("Response: " + responseString);
+                                        var httpResponse = response.result();
+                                        new BoundedBodyCollector(maxMessageSize) {
+                                            @Override
+                                            protected void onBody(String responseString) {
+                                                try {
+                                                    JsonNode node = objectMapper.readTree(responseString);
+                                                    if (logResponses) {
+                                                        log.info("Response: " + responseString);
+                                                    }
+                                                    operationHandler.handle(node);
+                                                } catch (JsonProcessingException e) {
+                                                    future.completeExceptionally(e);
                                                 }
-                                                operationHandler.handle(node);
-                                            } catch (JsonProcessingException e) {
-                                                future.completeExceptionally(e);
                                             }
-                                        });
+
+                                            @Override
+                                            protected void onBodyTooLarge() {
+                                                future.completeExceptionally(messageTooLarge());
+                                                httpResponse.request().reset();
+                                            }
+                                        }.collect(httpResponse);
                                     }
                                     // Legacy protocol only (up to 2025-11-25) — 404 means session expired
                                 } else if (!(request instanceof McpInitializeRequest) && response.result().statusCode() == 404
@@ -332,27 +352,39 @@ public class QuarkusStreamableHttpMcpTransport implements McpTransport {
                                         String wwwAuth = response.result().getHeader("WWW-Authenticate");
                                         future.completeExceptionally(new McpAuthenticationException(statusCode, wwwAuth));
                                     } else {
-                                        response.result().bodyHandler(bodyBuffer -> {
-                                            String responseString = bodyBuffer.toString();
-                                            // Try to parse as JSON-RPC error response
-                                            if (id != null && responseString != null && !responseString.isEmpty()) {
-                                                try {
-                                                    JsonNode node = objectMapper.readTree(responseString);
-                                                    if (node.has("error") && node.has("jsonrpc")) {
-                                                        if (logResponses) {
-                                                            log.info("Response: " + responseString);
+                                        var httpResponse = response.result();
+                                        new BoundedBodyCollector(maxMessageSize) {
+                                            @Override
+                                            protected void onBody(String responseString) {
+                                                // Try to parse as JSON-RPC error response
+                                                if (id != null && responseString != null && !responseString.isEmpty()) {
+                                                    try {
+                                                        JsonNode node = objectMapper.readTree(responseString);
+                                                        if (node.has("error") && node.has("jsonrpc")) {
+                                                            if (logResponses) {
+                                                                log.info("Response: " + responseString);
+                                                            }
+                                                            operationHandler.handle(node);
+                                                            return;
                                                         }
-                                                        operationHandler.handle(node);
-                                                        return;
+                                                    } catch (JsonProcessingException ignored) {
                                                     }
-                                                } catch (JsonProcessingException ignored) {
                                                 }
+                                                future.completeExceptionally(
+                                                        new RuntimeException(
+                                                                "Unexpected status code: " + statusCode
+                                                                        + ", body: " + responseString));
                                             }
-                                            future.completeExceptionally(
-                                                    new RuntimeException(
-                                                            "Unexpected status code: " + response.result().statusCode()
-                                                                    + ", body: " + responseString));
-                                        });
+
+                                            @Override
+                                            protected void onBodyTooLarge() {
+                                                // the body of an error response is only informative, so it is dropped
+                                                log.warn("Closing the stream: " + messageTooLargeText());
+                                                future.completeExceptionally(
+                                                        new RuntimeException("Unexpected status code: " + statusCode));
+                                                httpResponse.request().reset();
+                                            }
+                                        }.collect(httpResponse);
                                     }
                                 }
                             }
@@ -438,19 +470,29 @@ public class QuarkusStreamableHttpMcpTransport implements McpTransport {
                             log.debug("Subsidiary SSE channel established");
                             result.complete(null);
 
-                            response.result().handler(
-                                    createSseBufferHandler(this::processSubsidiarySseEvent));
-                            response.result().endHandler(v -> {
-                                log.debug("Subsidiary SSE channel closed");
-                                if (!closed.get()) {
-                                    scheduleSubsidiaryReconnect();
+                            var httpResponse = response.result();
+                            // the stream ends only once, whether it is closed, fails or is reset by this client
+                            AtomicBoolean ended = new AtomicBoolean(false);
+                            httpResponse.handler(new SseEventSplitter(maxMessageSize) {
+                                @Override
+                                protected void onEvent(String eventStr) {
+                                    processSubsidiarySseEvent(eventStr);
+                                }
+
+                                @Override
+                                protected void onEventTooLarge() {
+                                    log.warn("Closing the subsidiary SSE channel: " + messageTooLargeText());
+                                    httpResponse.request().reset();
+                                    subsidiaryChannelEnded(ended);
                                 }
                             });
-                            response.result().exceptionHandler(t -> {
+                            httpResponse.endHandler(v -> {
+                                log.debug("Subsidiary SSE channel closed");
+                                subsidiaryChannelEnded(ended);
+                            });
+                            httpResponse.exceptionHandler(t -> {
                                 log.debug("Subsidiary SSE channel error", t);
-                                if (!closed.get()) {
-                                    scheduleSubsidiaryReconnect();
-                                }
+                                subsidiaryChannelEnded(ended);
                             });
                         } else {
                             if (firstAttempt) {
@@ -508,6 +550,28 @@ public class QuarkusStreamableHttpMcpTransport implements McpTransport {
         }
     }
 
+    private void subsidiaryChannelEnded(AtomicBoolean ended) {
+        if (ended.compareAndSet(false, true) && !closed.get()) {
+            scheduleSubsidiaryReconnect();
+        }
+    }
+
+    private String messageTooLargeText() {
+        return "Message from the MCP server exceeds the maximum size of " + maxMessageSize
+                + " bytes; use the 'max-message-size' property of the MCP client"
+                + " (QuarkusStreamableHttpMcpTransport.Builder.maxMessageSize) to raise the limit";
+    }
+
+    /**
+     * Logs that a message exceeded {@link #maxMessageSize} and creates the failure of the pending request.
+     * The log message does not contain the server URL, because URLs can carry credentials.
+     */
+    private IllegalStateException messageTooLarge() {
+        String message = messageTooLargeText();
+        log.warn("Closing the stream: " + message);
+        return new IllegalStateException(message);
+    }
+
     private void scheduleSubsidiaryReconnect() {
         if (closed.get() || !subsidiaryChannelEstablished) {
             return;
@@ -520,42 +584,6 @@ public class QuarkusStreamableHttpMcpTransport implements McpTransport {
                         startSubsidiaryChannel(false);
                     }
                 });
-    }
-
-    /**
-     * Creates a Handler that buffers incoming data and splits it into
-     * individual SSE events separated by {@code \r\n\r\n} or {@code \n\n},
-     * passing each complete raw event string to the provided consumer.
-     */
-    private Handler<Buffer> createSseBufferHandler(Consumer<String> eventConsumer) {
-        return new Handler<>() {
-            private StringBuffer sb = new StringBuffer();
-
-            @Override
-            public void handle(Buffer event) {
-                sb.append(event.toString());
-                String str = sb.toString();
-                while (true) {
-                    int sepIdx;
-                    int sepLen;
-                    int crlfIdx = str.indexOf("\r\n\r\n");
-                    int lfIdx = str.indexOf("\n\n");
-                    if (crlfIdx >= 0 && (lfIdx < 0 || crlfIdx <= lfIdx)) {
-                        sepIdx = crlfIdx;
-                        sepLen = 4;
-                    } else if (lfIdx >= 0) {
-                        sepIdx = lfIdx;
-                        sepLen = 2;
-                    } else {
-                        break;
-                    }
-                    String eventStr = str.substring(0, sepIdx);
-                    str = str.substring(sepIdx + sepLen);
-                    sb = new StringBuffer(str);
-                    eventConsumer.accept(eventStr);
-                }
-            }
-        };
     }
 
     private MultivaluedMap<String, Object> toMultivaluedMap(MultiMap multiMap) {
@@ -618,6 +646,7 @@ public class QuarkusStreamableHttpMcpTransport implements McpTransport {
         private McpClientAuthProvider mcpClientAuthProvider;
         private McpHeadersSupplier headersSupplier;
         private boolean subsidiaryChannelEnabled = false;
+        private Integer maxMessageSize;
 
         /**
          * The initial URL where to connect to the server and request a SSE
@@ -693,6 +722,24 @@ public class QuarkusStreamableHttpMcpTransport implements McpTransport {
          */
         public Builder subsidiaryChannel(boolean subsidiaryChannelEnabled) {
             this.subsidiaryChannelEnabled = subsidiaryChannelEnabled;
+            return this;
+        }
+
+        /**
+         * The maximum size, in bytes, of a single message received from the server: one event of an SSE stream
+         * (in a response or on the subsidiary channel), or the whole body of any other response, such as a JSON
+         * response. When a server sends a larger message, the transport closes the stream: a pending request
+         * fails and the subsidiary channel reconnects. This protects the client against servers that send
+         * an endless or huge message, which would otherwise be buffered in memory until it runs out.
+         * The size is that of the JSON text, so binary content such as images, which is base64-encoded,
+         * takes about a third more than its raw size.
+         * Defaults to 20 MiB.
+         *
+         * @param maxMessageSize the maximum message size in bytes, must be greater than zero;
+         *        {@code null} means the default
+         */
+        public Builder maxMessageSize(Integer maxMessageSize) {
+            this.maxMessageSize = maxMessageSize;
             return this;
         }
 
