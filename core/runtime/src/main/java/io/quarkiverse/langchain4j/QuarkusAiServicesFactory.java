@@ -27,16 +27,34 @@ import io.quarkiverse.langchain4j.runtime.aiservice.SystemMessageProvider;
 import io.quarkiverse.langchain4j.runtime.aiservice.SystemMessageProviderWithContext;
 import io.quarkiverse.langchain4j.runtime.aiservice.ThinkingHandler;
 import io.quarkiverse.langchain4j.runtime.aiservice.ToolApprovalSupport;
+import io.quarkiverse.langchain4j.runtime.devui.ToolErrorLog;
+import io.quarkus.arc.Arc;
+import io.quarkus.arc.ArcContainer;
+import io.quarkus.arc.InstanceHandle;
 
 public class QuarkusAiServicesFactory implements AiServicesFactory {
 
     @Override
     public <T> QuarkusAiServices<T> create(AiServiceContext context) {
+        QuarkusAiServices<T> aiServices;
         if (context instanceof QuarkusAiServiceContext) {
-            return new QuarkusAiServices<>(context);
+            aiServices = new QuarkusAiServices<>(context);
         } else {
             // the context is always empty (except for the aiServiceClass) anyway and never escapes, so we can just use our own type
-            return new QuarkusAiServices<>(new QuarkusAiServiceContext(context.aiServiceClass));
+            aiServices = new QuarkusAiServices<>(new QuarkusAiServiceContext(context.aiServiceClass));
+        }
+        registerToolErrorLog(aiServices);
+        return aiServices;
+    }
+
+    private static void registerToolErrorLog(AiServices<?> aiServices) {
+        ArcContainer container = Arc.container();
+        if (container == null) {
+            return;
+        }
+        InstanceHandle<ToolErrorLog> toolErrorLog = container.instance(ToolErrorLog.class);
+        if (toolErrorLog.isAvailable()) {
+            aiServices.registerListener(toolErrorLog.get());
         }
     }
 
