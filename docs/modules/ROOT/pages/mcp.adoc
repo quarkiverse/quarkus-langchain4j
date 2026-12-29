@@ -229,6 +229,29 @@ quarkus.langchain4j.mcp.ws-server.transport-type=websocket
 quarkus.langchain4j.mcp.ws-server.url=ws://localhost:8080/mcp
 ----
 
+[#max-message-size]
+=== Maximum Message Size
+
+To keep a misbehaving server from filling the memory of the application with an endless or huge message,
+the Streamable HTTP and WebSocket transports limit the size of a single message received from the MCP server.
+The limit is 20 MiB by default and applies to:
+
+* the data of one event on an SSE stream, in a response or on the subsidiary channel,
+* the whole body of any other HTTP response, such as a JSON response,
+* one WebSocket message.
+
+When the server sends a larger message, the Streamable HTTP transport closes the stream, so the pending request
+fails (and the subsidiary channel reconnects), and the WebSocket transport closes the connection, so all pending
+requests fail.
+
+The size is that of the JSON text, so binary content such as images, which is base64-encoded, takes about a third
+more than its raw size. If your server legitimately sends larger messages, raise the limit:
+
+[source,properties]
+----
+quarkus.langchain4j.mcp.remote-server.max-message-size=50M
+----
+
 == Declarative Tool Provider Generation
 
 Quarkus automatically generates an MCP-backed `ToolProvider` from your configuration.
