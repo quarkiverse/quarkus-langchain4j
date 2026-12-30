@@ -14,18 +14,21 @@ import static dev.langchain4j.model.openai.internal.OpenAiUtils.tokenUsageFrom;
 import static io.quarkiverse.langchain4j.azure.openai.ChatRequestParametersUtil.getParallelToolCalls;
 import static io.quarkiverse.langchain4j.azure.openai.ChatRequestParametersUtil.getReasoningEffort;
 import static io.quarkiverse.langchain4j.azure.openai.ChatRequestParametersUtil.getResponseFormat;
+import static io.quarkiverse.langchain4j.azure.openai.ChatRequestParametersUtil.toDefaultResponseFormat;
+import static io.quarkiverse.langchain4j.azure.openai.ChatRequestParametersUtil.toSupportedCapabilities;
 import static java.time.Duration.ofSeconds;
 
 import java.net.Proxy;
 import java.time.Duration;
 import java.util.Collections;
 import java.util.List;
-import java.util.Locale;
+import java.util.Set;
 
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.model.ModelProvider;
 import dev.langchain4j.model.TokenCountEstimator;
+import dev.langchain4j.model.chat.Capability;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.listener.ChatModelListener;
 import dev.langchain4j.model.chat.request.ChatRequest;
@@ -37,7 +40,6 @@ import dev.langchain4j.model.openai.internal.OpenAiClient;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionRequest;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionResponse;
 import dev.langchain4j.model.openai.internal.chat.ResponseFormat;
-import dev.langchain4j.model.openai.internal.chat.ResponseFormatType;
 import io.quarkiverse.langchain4j.openai.common.QuarkusOpenAiClient;
 
 /**
@@ -81,6 +83,7 @@ public class AzureOpenAiChatModel implements ChatModel {
     private final Integer maxRetries;
     private final TokenCountEstimator tokenizer;
     private final ResponseFormat responseFormat;
+    private final Set<Capability> supportedCapabilities;
     private final List<ChatModelListener> listeners;
     private final ChatRequestParameters defaultRequestParameters;
 
@@ -144,10 +147,8 @@ public class AzureOpenAiChatModel implements ChatModel {
             throw new IllegalArgumentException("max-retries must be at least 1");
         }
         this.tokenizer = tokenizer;
-        this.responseFormat = responseFormat == null ? null
-                : ResponseFormat.builder()
-                        .type(ResponseFormatType.valueOf(responseFormat.toUpperCase(Locale.ROOT)))
-                        .build();
+        this.responseFormat = toDefaultResponseFormat(responseFormat);
+        this.supportedCapabilities = toSupportedCapabilities(responseFormat);
         this.defaultRequestParameters = OpenAiChatRequestParameters.builder()
                 .modelName(modelName)
                 .seed(seed)
@@ -191,6 +192,11 @@ public class AzureOpenAiChatModel implements ChatModel {
         return parameters instanceof OpenAiChatRequestParameters openAiParameters
                 ? getOrDefault(openAiParameters.maxCompletionTokens(), maxCompletionTokens)
                 : maxCompletionTokens;
+    }
+
+    @Override
+    public Set<Capability> supportedCapabilities() {
+        return supportedCapabilities;
     }
 
     @Override

@@ -12,6 +12,8 @@ import static dev.langchain4j.model.openai.internal.OpenAiUtils.toTools;
 import static io.quarkiverse.langchain4j.azure.openai.ChatRequestParametersUtil.getParallelToolCalls;
 import static io.quarkiverse.langchain4j.azure.openai.ChatRequestParametersUtil.getReasoningEffort;
 import static io.quarkiverse.langchain4j.azure.openai.ChatRequestParametersUtil.getResponseFormat;
+import static io.quarkiverse.langchain4j.azure.openai.ChatRequestParametersUtil.toDefaultResponseFormat;
+import static io.quarkiverse.langchain4j.azure.openai.ChatRequestParametersUtil.toSupportedCapabilities;
 import static io.quarkiverse.langchain4j.azure.openai.Consts.DEFAULT_USER_AGENT;
 import static java.time.Duration.ofSeconds;
 
@@ -19,7 +21,7 @@ import java.net.Proxy;
 import java.time.Duration;
 import java.util.Collections;
 import java.util.List;
-import java.util.Locale;
+import java.util.Set;
 import java.util.function.Consumer;
 
 import dev.langchain4j.agent.tool.ToolSpecification;
@@ -28,6 +30,7 @@ import dev.langchain4j.internal.ToolCallBuilder;
 import dev.langchain4j.model.ModelProvider;
 import dev.langchain4j.model.StreamingResponseHandler;
 import dev.langchain4j.model.TokenCountEstimator;
+import dev.langchain4j.model.chat.Capability;
 import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.model.chat.listener.ChatModelListener;
 import dev.langchain4j.model.chat.request.ChatRequest;
@@ -40,7 +43,6 @@ import dev.langchain4j.model.openai.internal.ParsedAndRawResponse;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionRequest;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionResponse;
 import dev.langchain4j.model.openai.internal.chat.ResponseFormat;
-import dev.langchain4j.model.openai.internal.chat.ResponseFormatType;
 import io.quarkiverse.langchain4j.openai.common.QuarkusOpenAiClient;
 
 /**
@@ -84,6 +86,7 @@ public class AzureOpenAiStreamingChatModel implements StreamingChatModel {
     private final List<String> stop;
     private final TokenCountEstimator tokenizer;
     private final ResponseFormat responseFormat;
+    private final Set<Capability> supportedCapabilities;
     private final List<ChatModelListener> listeners;
     private final ChatRequestParameters defaultRequestParameters;
 
@@ -141,10 +144,8 @@ public class AzureOpenAiStreamingChatModel implements StreamingChatModel {
         this.frequencyPenalty = frequencyPenalty;
         this.stop = isNullOrEmpty(stop) ? null : List.copyOf(stop);
         this.tokenizer = tokenizer;
-        this.responseFormat = responseFormat == null ? null
-                : ResponseFormat.builder()
-                        .type(ResponseFormatType.valueOf(responseFormat.toUpperCase(Locale.ROOT)))
-                        .build();
+        this.responseFormat = toDefaultResponseFormat(responseFormat);
+        this.supportedCapabilities = toSupportedCapabilities(responseFormat);
         this.defaultRequestParameters = OpenAiChatRequestParameters.builder()
                 .modelName(modelName)
                 .seed(seed)
@@ -188,6 +189,11 @@ public class AzureOpenAiStreamingChatModel implements StreamingChatModel {
         return parameters instanceof OpenAiChatRequestParameters openAiParameters
                 ? getOrDefault(openAiParameters.maxCompletionTokens(), maxCompletionTokens)
                 : maxCompletionTokens;
+    }
+
+    @Override
+    public Set<Capability> supportedCapabilities() {
+        return supportedCapabilities;
     }
 
     @Override

@@ -1,24 +1,68 @@
 package io.quarkiverse.langchain4j.azure.openai;
 
+import static dev.langchain4j.model.chat.request.ResponseFormatType.TEXT;
 import static dev.langchain4j.model.openai.internal.chat.ResponseFormatType.JSON_OBJECT;
 import static dev.langchain4j.model.openai.internal.chat.ResponseFormatType.JSON_SCHEMA;
 
+import java.util.Locale;
+import java.util.Set;
+
 import dev.langchain4j.internal.JsonSchemaElementUtils;
+import dev.langchain4j.model.chat.Capability;
 import dev.langchain4j.model.chat.request.ChatRequestParameters;
-import dev.langchain4j.model.chat.request.ResponseFormatType;
 import dev.langchain4j.model.chat.request.json.JsonObjectSchema;
 import dev.langchain4j.model.chat.request.json.JsonRawSchema;
 import dev.langchain4j.model.openai.OpenAiChatRequestParameters;
 import dev.langchain4j.model.openai.internal.chat.JsonSchema;
 import dev.langchain4j.model.openai.internal.chat.ResponseFormat;
+import dev.langchain4j.model.openai.internal.chat.ResponseFormatType;
 
 /**
  * An utility class for common operations.
  */
 final class ChatRequestParametersUtil {
 
+    private static final String JSON_SCHEMA_RESPONSE_FORMAT = "json_schema";
+
     private ChatRequestParametersUtil() {
         // Utility class.
+    }
+
+    /**
+     * Turn the configured {@code response-format} into the response format sent when the request carries none.
+     * <p>
+     * A configured {@code json_schema} yields {@code null}: there is no schema to send at that point, and a
+     * {@code response_format} of type {@code json_schema} without one is rejected by the API. The schema arrives with
+     * each request instead (see {@link #toSupportedCapabilities(String)}), the way it does for langchain4j's own OpenAI
+     * models.
+     *
+     * @param configuredResponseFormat the configured response format, may be {@code null}
+     * @return the default response format, or {@code null} when none should be sent
+     */
+    static ResponseFormat toDefaultResponseFormat(final String configuredResponseFormat) {
+        if (configuredResponseFormat == null || JSON_SCHEMA_RESPONSE_FORMAT.equalsIgnoreCase(configuredResponseFormat)) {
+            return null;
+        }
+        return ResponseFormat.builder()
+                .type(ResponseFormatType.valueOf(configuredResponseFormat.toUpperCase(Locale.ROOT)))
+                .build();
+    }
+
+    /**
+     * The capabilities the model advertises for the configured {@code response-format}.
+     * <p>
+     * Like langchain4j's own OpenAI chat model, a configured {@code json_schema} advertises
+     * {@link Capability#RESPONSE_FORMAT_JSON_SCHEMA}, which makes AI services put the JSON schema of the return type on
+     * the request instead of describing it in the prompt.
+     *
+     * @param configuredResponseFormat the configured response format, may be {@code null}
+     * @return the supported capabilities
+     */
+    static Set<Capability> toSupportedCapabilities(final String configuredResponseFormat) {
+        if (JSON_SCHEMA_RESPONSE_FORMAT.equalsIgnoreCase(configuredResponseFormat)) {
+            return Set.of(Capability.RESPONSE_FORMAT_JSON_SCHEMA);
+        }
+        return Set.of();
     }
 
     /**
@@ -69,7 +113,7 @@ final class ChatRequestParametersUtil {
         if (responseFormat == null) {
             return defaultResponseFormat;
         }
-        if (responseFormat.type() == ResponseFormatType.TEXT) {
+        if (responseFormat.type() == TEXT) {
             return null;
         }
         var jsonSchema = responseFormat.jsonSchema();
