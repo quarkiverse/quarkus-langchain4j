@@ -471,6 +471,74 @@ quarkus.langchain4j.openai.m3.embedding-model.model-name=text-emb...
 ----
 
 
+=== Routing requests to different models
+
+An AI service can choose the model of each request at runtime, for example to serve free users from a local model and paid users from a larger one.
+LangChain4j provides `RoutingChatModel`, a `ChatModel` that asks a `ChatModelRouter` which of its routes handles a request.
+
+WARNING: Model routing is experimental in LangChain4j and may change in future releases.
+
+The router can be a CDI bean, so it can use the current user:
+
+[source,java]
+----
+@ApplicationScoped
+public class PlanRouter implements ChatModelRouter {
+
+    @Inject
+    SecurityIdentity identity;
+
+    @Override
+    public ChatModelRoutingResult route(ChatModelRoutingRequest request) {
+        return identity.hasRole("paid") ? ChatModelRoutingResult.route("paid") : ChatModelRoutingResult.defaultRoute();
+    }
+}
+----
+
+Produce the routing model under a name of its own, from the named models it routes to:
+
+[source,java]
+----
+public class RoutingModelProducer {
+
+    @Produces
+    @ApplicationScoped
+    @ModelName("by-plan")
+    ChatModel chatModel(@ModelName("free") ChatModel free, @ModelName("paid") ChatModel paid, PlanRouter router) {
+        return RoutingChatModel.builder()
+                .route("free", free)
+                .route("paid", paid)
+                .router(router)
+                .defaultRoute("free")
+                .build();
+    }
+}
+----
+
+[source,properties]
+----
+quarkus.langchain4j.free.chat-model.provider=ollama
+quarkus.langchain4j.paid.chat-model.provider=openai
+----
+
+The AI service then refers to it like to any other named model:
+
+[source,java]
+----
+@RegisterAiService(modelName = "by-plan")
+public interface Assistant {
+
+    String chat(String message);
+}
+----
+
+If the AI service has streaming methods, also produce a `StreamingChatModel` with the same name, using `RoutingStreamingChatModel`.
+
+The requests that follow a tool call go to the model that requested the tool, without asking the router again.
+To let a model choose the route from the content of the request, see `DecisionModelChatModelRouter` in the https://docs.langchain4j.dev/tutorials/model-routing[LangChain4j documentation].
+
+TIP: When the caller already knows which model to use, a `String` parameter annotated with `@ModelName` on the AI service method is enough.
+
 == Per-request Chat Parameters
 
 The model configuration described above applies to all requests made by the AI Service.
