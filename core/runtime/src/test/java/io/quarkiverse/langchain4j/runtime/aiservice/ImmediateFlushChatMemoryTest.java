@@ -9,6 +9,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Test;
 
+import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.SystemMessage;
 import dev.langchain4j.data.message.UserMessage;
@@ -68,6 +69,19 @@ class ImmediateFlushChatMemoryTest {
         assertEquals("system-2", assertInstanceOf(SystemMessage.class, messages.get(2)).text());
         assertEquals("again", assertInstanceOf(UserMessage.class, messages.get(3)).singleText());
         assertEquals(messages, store.messages());
+    }
+
+    @Test
+    void shouldClearTheMemoryWhenTheRejectedAnswerIsItsOnlyMessage() {
+        TrackingChatMemoryStore store = new TrackingChatMemoryStore();
+        ImmediateFlushChatMemory memory = new ImmediateFlushChatMemory(createDelegate(store));
+        memory.add(AiMessage.from("rejected"));
+
+        memory.removeRejectedAnswer();
+
+        assertEquals(List.of(), store.messages());
+        // not updated with an empty list, which a chat memory or its store can refuse
+        assertEquals(1, store.updateCount());
     }
 
     private static MessageWindowChatMemory createDelegate(TrackingChatMemoryStore store) {

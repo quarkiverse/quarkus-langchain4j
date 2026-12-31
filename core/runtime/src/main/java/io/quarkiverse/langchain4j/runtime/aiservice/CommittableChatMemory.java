@@ -19,4 +19,10 @@ interface CommittableChatMemory extends ChatMemory {
      * Used when output guardrails rewrite the AI response (e.g. after a reprompt).
      */
     void replaceLastAiMessage(AiMessage newAiMessage);
+
+    /**
+     * Removes the answer that the output guardrails rejected from the stored messages, if it is one of them.
+     */
+    default void removeRejectedAnswer() {
+    }
 }
