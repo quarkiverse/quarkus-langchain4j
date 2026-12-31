@@ -77,8 +77,21 @@ public class VertexAiGeminiStreamingChatLanguageModel extends GeminiStreamingCha
     }
 
     @Override
-    protected Multi<SseEvent<String>> generateStreamContext(GenerateContentRequest request) {
-        return restApi.generateContentStream(withModelArmor(request), apiMetadata, "sse");
+    protected Multi<SseEvent<String>> generateStreamContext(GenerateContentRequest request, String modelId) {
+        return restApi.generateContentStream(withModelArmor(request), apiMetadataFor(modelId), "sse");
+    }
+
+    private VertxAiGeminiRestApi.ApiMetadata apiMetadataFor(String modelId) {
+        if (modelId.equals(apiMetadata.modelId)) {
+            return apiMetadata;
+        }
+        return VertxAiGeminiRestApi.ApiMetadata
+                .builder()
+                .modelId(modelId)
+                .location(apiMetadata.location)
+                .projectId(apiMetadata.projectId)
+                .publisher(apiMetadata.publisher)
+                .build();
     }
 
     private GenerateContentRequest withModelArmor(GenerateContentRequest request) {

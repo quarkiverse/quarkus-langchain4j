@@ -77,8 +77,21 @@ public class VertexAiGeminiChatLanguageModel extends GeminiChatLanguageModel {
     }
 
     @Override
-    protected GenerateContentResponse generateContext(GenerateContentRequest request) {
-        return restApi.generateContent(withModelArmor(request), apiMetadata);
+    protected GenerateContentResponse generateContext(GenerateContentRequest request, String modelId) {
+        return restApi.generateContent(withModelArmor(request), apiMetadataFor(modelId));
+    }
+
+    private VertxAiGeminiRestApi.ApiMetadata apiMetadataFor(String modelId) {
+        if (modelId.equals(apiMetadata.modelId)) {
+            return apiMetadata;
+        }
+        return VertxAiGeminiRestApi.ApiMetadata
+                .builder()
+                .modelId(modelId)
+                .location(apiMetadata.location)
+                .projectId(apiMetadata.projectId)
+                .publisher(apiMetadata.publisher)
+                .build();
     }
 
     private GenerateContentRequest withModelArmor(GenerateContentRequest request) {
