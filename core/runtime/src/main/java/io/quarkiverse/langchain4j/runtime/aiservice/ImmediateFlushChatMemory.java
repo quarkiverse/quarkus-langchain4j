@@ -77,6 +77,18 @@ class ImmediateFlushChatMemory implements CommittableChatMemory {
     }
 
     /**
+     * Removes the last message if it is an answer of the model, which is an {@link AiMessage} without tool calls.
+     */
+    void removeLastAnswer() {
+        List<ChatMessage> messages = history();
+        if (!messages.isEmpty() && messages.get(messages.size() - 1) instanceof AiMessage aiMessage
+                && !aiMessage.hasToolExecutionRequests()) {
+            messages.remove(messages.size() - 1);
+            write(messages);
+        }
+    }
+
+    /**
      * @return a mutable copy of the stored messages: the full history when the delegate sends a view of it to the model
      */
     private List<ChatMessage> history() {

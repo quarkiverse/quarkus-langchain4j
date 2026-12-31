@@ -69,27 +69,36 @@ public class GuardrailsSupport {
         private final AiServiceMethodCreateInfo methodCreateInfo;
         private final boolean isStringMulti;
         private final GuardrailRequestParams guardrailRequestParams;
+        private final OutputGuardrailAttempts attempts;
 
         OutputGuardrailStreamingMapper(GuardrailService guardrailService, AiServiceMethodCreateInfo methodCreateInfo,
-                GuardrailRequestParams guardrailRequestParams, boolean isStringMulti) {
+                GuardrailRequestParams guardrailRequestParams, boolean isStringMulti, OutputGuardrailAttempts attempts) {
             this.guardrailService = guardrailService;
             this.methodCreateInfo = methodCreateInfo;
             this.isStringMulti = isStringMulti;
             this.guardrailRequestParams = guardrailRequestParams;
+            this.attempts = attempts;
         }
 
         private Object apply(ChatEvent chunk) {
             if (chunk.getEventType() == ChatEventType.AccumulatedResponse) {
                 var accumulatedChunk = (ChatEvent.AccumulatedResponseEvent) chunk;
                 var metadata = accumulatedChunk.getMetadata();
-                var guardrailResult = executeOutputGuardrails(
-                        guardrailService,
-                        methodCreateInfo,
-                        ChatResponse.builder()
-                                .aiMessage(AiMessage.from(accumulatedChunk.getMessage()))
-                                .build(),
-                        new NoopChatExecutor(),
-                        guardrailRequestParams);
+                attempts.answered(accumulatedChunk.getMessage());
+                Object guardrailResult;
+                try {
+                    guardrailResult = executeOutputGuardrails(
+                            guardrailService,
+                            methodCreateInfo,
+                            ChatResponse.builder()
+                                    .aiMessage(AiMessage.from(accumulatedChunk.getMessage()))
+                                    .build(),
+                            new NoopChatExecutor(),
+                            guardrailRequestParams);
+                } catch (OutputGuardrailException e) {
+                    attempts.rejected(e);
+                    throw e;
+                }
 
                 if (guardrailResult instanceof ChatResponse) {
                     String message = ((ChatResponse) guardrailResult).aiMessage().text();

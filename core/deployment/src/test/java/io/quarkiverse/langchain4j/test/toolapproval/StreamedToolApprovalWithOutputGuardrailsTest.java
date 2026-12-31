@@ -39,8 +39,8 @@ public class StreamedToolApprovalWithOutputGuardrailsTest {
     @RegisterExtension
     static final QuarkusExtensionTest unitTest = new QuarkusExtensionTest()
             .setArchiveProducer(() -> ShrinkWrap.create(JavaArchive.class)
-                    .addClasses(Assistant.class, BankTools.class, Shouting.class, PassThroughAccumulator.class,
-                            ToolCallingChatModel.class, ToolCallingStreamingChatModel.class,
+                    .addClasses(Assistant.class, BankTools.class, Shouting.class, SecondAnswerRequired.class,
+                            PassThroughAccumulator.class, ToolCallingChatModel.class, ToolCallingStreamingChatModel.class,
                             ToolCallingStreamingChatModel.ModelSupplier.class));
 
     @RegisterAiService(streamingChatLanguageModelSupplier = ToolCallingStreamingChatModel.ModelSupplier.class, tools = BankTools.class)
@@ -53,6 +53,9 @@ public class StreamedToolApprovalWithOutputGuardrailsTest {
         @OutputGuardrails(Shouting.class)
         @OutputGuardrailAccumulator(PassThroughAccumulator.class)
         Multi<ChatEvent> chatWithAccumulator(@MemoryId String memoryId, @UserMessage String message);
+
+        @OutputGuardrails(SecondAnswerRequired.class)
+        Multi<ChatEvent> chatWithRetry(@MemoryId String memoryId, @UserMessage String message);
 
         Multi<ChatEvent> resume(@MemoryId String memoryId, ToolApprovalResponse response);
     }
@@ -111,6 +114,22 @@ public class StreamedToolApprovalWithOutputGuardrailsTest {
                 .isEqualTo("[GETBALANCE: 1250 EUR][TRANSFERMONEY: TRANSFERRED 50 EUR TO BOB]");
     }
 
+    @Test
+    @ActivateRequestContext
+    void aRetryOfTheResumedInvocationDoesNotRunTheApprovedToolsAgain() {
+        List<ChatEvent> suspended = assistant.chatWithRetry("retried", "Send 50 EUR to Bob").collect().asList().await()
+                .indefinitely();
+        ToolApprovalRequest request = ((ChatEvent.ToolApprovalRequestedEvent) suspended.get(0)).getToolApprovalRequest();
+
+        List<ChatEvent> resumed = assistant.resume("retried", request.approveAll()).collect().asList().await()
+                .indefinitely();
+
+        assertThat(BankTools.CALLS).containsExactly("getBalance", "transferMoney");
+        assertThat(resumed).hasSize(1);
+        assertThat(((ChatEvent.AccumulatedResponseEvent) resumed.get(0)).getMessage())
+                .isEqualTo("[getBalance: 1250 EUR][transferMoney: Transferred 50 EUR to Bob]");
+    }
+
     @ApplicationScoped
     public static class Shouting implements OutputGuardrail {
 
@@ -120,6 +139,17 @@ public class StreamedToolApprovalWithOutputGuardrailsTest {
         public OutputGuardrailResult validate(AiMessage responseFromLLM) {
             CALLS.incrementAndGet();
             return successWith(responseFromLLM.text().toUpperCase());
+        }
+    }
+
+    @ApplicationScoped
+    public static class SecondAnswerRequired implements OutputGuardrail {
+
+        private final AtomicInteger answers = new AtomicInteger();
+
+        @Override
+        public OutputGuardrailResult validate(AiMessage responseFromLLM) {
+            return answers.incrementAndGet() == 1 ? retry("Try again") : success();
         }
     }
 

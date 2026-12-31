@@ -1,5 +1,6 @@
 package io.quarkiverse.langchain4j.runtime.aiservice;
 
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -13,6 +14,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.data.message.SystemMessage;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.internal.InternalStreamingChatResponseHandlerUtils;
@@ -61,8 +63,9 @@ import io.vertx.core.Vertx;
  * writing it to the chat memory, may block, as the caller could.
  * <p>
  * This model also applies what the tool loop of LangChain4j does not know about: the limit on the tool calls of a
- * response, the reset of a forced tool choice after a round of tools, and the cancellation of the subscription of a
- * {@code Multi}, after which the callbacks of the model are dropped and no request is sent any more.
+ * response, the reset of a forced tool choice after a round of tools, the reprompt of the output guardrails of a
+ * {@code Multi}, which the chat memory does not hold, and the cancellation of the subscription of a {@code Multi}, after
+ * which the callbacks of the model are dropped and no request is sent any more.
  */
 public class ToolExecutionDispatchingStreamingChatModel implements StreamingChatModel {
 
@@ -75,6 +78,9 @@ public class ToolExecutionDispatchingStreamingChatModel implements StreamingChat
     private final boolean callerOnWorkerThread;
     private final AtomicBoolean cancelled;
     private volatile StreamingHandle streamingHandle;
+    private List<ChatMessage> reprompt = List.of();
+    private int toolRoundsAfterReprompt;
+    private volatile List<ChatMessage> messagesAfterTools;
 
     /**
      * @param toolExecutors the executors of the tools of the invocation that are known when it starts
@@ -96,6 +102,21 @@ public class ToolExecutionDispatchingStreamingChatModel implements StreamingChat
         this.vertxContext = vertxContext;
         this.callerOnWorkerThread = callerOnWorkerThread;
         this.cancelled = cancelled;
+    }
+
+    /**
+     * @param reprompt the answer that the output guardrails rejected and their reprompt, which the first request ends
+     *        with, or an empty list if they did not reprompt
+     */
+    void reprompt(List<ChatMessage> reprompt) {
+        this.reprompt = reprompt;
+    }
+
+    /**
+     * The messages of the last request that carried the results of a round of tools, or {@code null} if there was none.
+     */
+    List<ChatMessage> messagesAfterTools() {
+        return messagesAfterTools;
     }
 
     /**
@@ -142,7 +163,7 @@ public class ToolExecutionDispatchingStreamingChatModel implements StreamingChat
 
     /**
      * A request that carries the results of a round of tools gets the parameters of the requests that follow a round
-     * of tools. Any other request is sent as it is.
+     * of tools, and the reprompt that these tools were called in reply to. Any other request is sent as it is.
      */
     private ChatRequest requestToSend(ChatRequest chatRequest) {
         List<ChatMessage> messages = chatRequest.messages();
@@ -151,10 +172,34 @@ public class ToolExecutionDispatchingStreamingChatModel implements StreamingChat
         }
         ChatRequestParameters parameters = AiServiceMethodImplementationSupport.parametersAfterToolExecution(context,
                 delegate.defaultRequestParameters(), chatRequest.parameters());
-        if (parameters == chatRequest.parameters()) {
+        if (!reprompt.isEmpty() && context.hasChatMemory()) {
+            toolRoundsAfterReprompt++;
+            messages = withReprompt(messages);
+        }
+        messagesAfterTools = messages;
+        if (parameters == chatRequest.parameters() && messages == chatRequest.messages()) {
             return chatRequest;
         }
-        return chatRequest.toBuilder().parameters(parameters).build();
+        return chatRequest.toBuilder().messages(messages).parameters(parameters).build();
+    }
+
+    /**
+     * Adds the reprompt to messages that come from the chat memory, before the rounds of tools that followed it.
+     */
+    private List<ChatMessage> withReprompt(List<ChatMessage> messages) {
+        int position = messages.size();
+        int toolRounds = 0;
+        // the chat memory can have evicted some of the rounds, but it keeps the system message
+        while (toolRounds < toolRoundsAfterReprompt && position > 0
+                && !(messages.get(position - 1) instanceof SystemMessage)) {
+            position--;
+            if (messages.get(position) instanceof AiMessage) {
+                toolRounds++;
+            }
+        }
+        List<ChatMessage> result = new ArrayList<>(messages);
+        result.addAll(position, reprompt);
+        return result;
     }
 
     /**
@@ -355,7 +400,7 @@ public class ToolExecutionDispatchingStreamingChatModel implements StreamingChat
             duplicatedContext.executeBlocking(new Callable<Void>() {
                 @Override
                 public Void call() {
-                    InternalStreamingChatResponseHandlerUtils.onCompleteResponse(delegate, completeResponse);
+                    completeUnlessCancelled(completeResponse);
                     return null;
                 }
             }, ordered).onFailure(new Handler<Throwable>() {
@@ -390,11 +435,21 @@ public class ToolExecutionDispatchingStreamingChatModel implements StreamingChat
                 executor.execute(new Runnable() {
                     @Override
                     public void run() {
-                        InternalStreamingChatResponseHandlerUtils.onCompleteResponse(delegate, completeResponse);
+                        completeUnlessCancelled(completeResponse);
                     }
                 });
             } catch (RejectedExecutionException e) {
                 delegate.onError(e);
+            }
+        }
+
+        /**
+         * The invocation can have been cancelled while the response was handed over, for instance because the output
+         * guardrails rejected a part of it. It must not be added to the chat memory then.
+         */
+        private void completeUnlessCancelled(ChatResponse completeResponse) {
+            if (!isCancelled()) {
+                InternalStreamingChatResponseHandlerUtils.onCompleteResponse(delegate, completeResponse);
             }
         }
 
