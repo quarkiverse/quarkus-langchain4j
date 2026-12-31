@@ -51,6 +51,8 @@ public abstract class GeminiChatLanguageModel extends BaseGeminiChatModel implem
     @Override
     public ChatResponse doChat(ChatRequest chatRequest) {
         ChatRequestParameters requestParameters = chatRequest.parameters();
+        // the request may name a different model than the configured one (e.g. via a ChatRequestTransformer)
+        String modelId = getOrDefault(requestParameters.modelName(), this.modelId);
         ResponseFormat effectiveResponseFormat = getOrDefault(requestParameters.responseFormat(), responseFormat);
         Schema schema = detectSchema(effectiveResponseFormat);
         Map<String, Object> rawSchema = detectRawSchema(effectiveResponseFormat);
@@ -68,9 +70,9 @@ public abstract class GeminiChatLanguageModel extends BaseGeminiChatModel implem
         GenerationConfig generationConfig = generationConfigBuilder.build();
         GenerateContentRequest request = ContentMapper.map(chatRequest.messages(), chatRequest.toolSpecifications(),
                 requestParameters.toolChoice(),
-                generationConfig, this.modelId, this.useGoogleSearch);
+                generationConfig, modelId, this.useGoogleSearch);
 
-        GenerateContentResponse response = generateContext(request);
+        GenerateContentResponse response = generateContext(request, modelId);
 
         String text = GenerateContentResponseHandler.getText(response);
         String thoughts = includeThoughts ? GenerateContentResponseHandler
@@ -98,5 +100,9 @@ public abstract class GeminiChatLanguageModel extends BaseGeminiChatModel implem
                 .build();
     }
 
-    protected abstract GenerateContentResponse generateContext(GenerateContentRequest request);
+    /**
+     * @param modelId the model the request is addressed to: the request's {@code modelName} when set, otherwise the
+     *        configured one
+     */
+    protected abstract GenerateContentResponse generateContext(GenerateContentRequest request, String modelId);
 }

@@ -122,7 +122,7 @@ class GeminiThinkingLevelTest {
         }
 
         @Override
-        protected GenerateContentResponse generateContext(GenerateContentRequest request) {
+        protected GenerateContentResponse generateContext(GenerateContentRequest request, String modelId) {
             this.request = request;
             return sampleResponse();
         }
@@ -139,7 +139,7 @@ class GeminiThinkingLevelTest {
         }
 
         @Override
-        protected Multi<SseEvent<String>> generateStreamContext(GenerateContentRequest request) {
+        protected Multi<SseEvent<String>> generateStreamContext(GenerateContentRequest request, String modelId) {
             this.request = request;
             return Multi.createFrom().empty();
         }

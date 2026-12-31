@@ -75,6 +75,8 @@ public abstract class GeminiStreamingChatLanguageModel extends BaseGeminiChatMod
 
     private void doChat(ChatRequest chatRequest, MappingTrackingStreamingChatResponseHandler trackingHandler) {
         ChatRequestParameters requestParameters = chatRequest.parameters();
+        // the request may name a different model than the configured one (e.g. via a ChatRequestTransformer)
+        String modelId = getOrDefault(requestParameters.modelName(), this.modelId);
         ResponseFormat effectiveResponseFormat = getOrDefault(requestParameters.responseFormat(), responseFormat);
         Schema schema = detectSchema(effectiveResponseFormat);
         Map<String, Object> rawSchema = detectRawSchema(effectiveResponseFormat);
@@ -92,17 +94,21 @@ public abstract class GeminiStreamingChatLanguageModel extends BaseGeminiChatMod
         GenerationConfig generationConfig = generationConfigBuilder.build();
         GenerateContentRequest request = ContentMapper.map(chatRequest.messages(), chatRequest.toolSpecifications(),
                 requestParameters.toolChoice(),
-                generationConfig, this.modelId, this.useGoogleSearch);
+                generationConfig, modelId, this.useGoogleSearch);
 
         GeminiStreamingResponseBuilder responseBuilder = new GeminiStreamingResponseBuilder();
-        Multi<SseEvent<String>> event = generateStreamContext(request);
+        Multi<SseEvent<String>> event = generateStreamContext(request, modelId);
         event.subscribe().with(
                 new OnItemConsumer(responseBuilder, trackingHandler),
                 new OnErrorConsumer(trackingHandler),
                 new OnCompleteRunnable(responseBuilder, trackingHandler));
     }
 
-    protected abstract Multi<SseEvent<String>> generateStreamContext(GenerateContentRequest request);
+    /**
+     * @param modelId the model the request is addressed to: the request's {@code modelName} when set, otherwise the
+     *        configured one
+     */
+    protected abstract Multi<SseEvent<String>> generateStreamContext(GenerateContentRequest request, String modelId);
 
     private static class OnCompleteRunnable implements Runnable {
 
