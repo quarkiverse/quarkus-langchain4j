@@ -52,6 +52,7 @@ import io.quarkiverse.langchain4j.ModelName;
 import io.quarkiverse.langchain4j.OnThinking;
 import io.quarkiverse.langchain4j.PdfUrl;
 import io.quarkiverse.langchain4j.RegisterAiService;
+import io.quarkiverse.langchain4j.ResumeConversation;
 import io.quarkiverse.langchain4j.SeedMemory;
 import io.quarkiverse.langchain4j.SharedMemory;
 import io.quarkiverse.langchain4j.VideoUrl;
@@ -102,6 +103,7 @@ public class LangChain4jDotNames {
 
     public static final DotName MODEL_NAME = DotName.createSimple(ModelName.class);
     public static final DotName REGISTER_AI_SERVICES = DotName.createSimple(RegisterAiService.class);
+    static final DotName RESUME_CONVERSATION = DotName.createSimple(ResumeConversation.class);
     public static final DotName REGISTER_DECISION_SERVICE = DotName
             .createSimple("io.quarkiverse.langchain4j.RegisterDecisionService");
     public static final DotName THRESHOLD_PROVIDER = DotName

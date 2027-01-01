@@ -285,6 +285,15 @@ public class AiServiceMethodImplementationSupport {
         // the chat memory holds, from the reply whose tool calls waited for approval
         ToolApprovalResponse toolApprovalResponse = ToolApprovalSupport.toolApprovalResponse(methodArgs);
         boolean resuming = toolApprovalResponse != null;
+        boolean continuing = methodCreateInfo.isResumeConversation();
+        if (continuing && chatMemory == null) {
+            throw illegalConfiguration(
+                    "AI Service method '%s' is annotated with @ResumeConversation but no chat memory is configured",
+                    methodCreateInfo.getMethodName());
+        }
+        if (continuing && committableChatMemory.messages().isEmpty()) {
+            throw illegalConfiguration("Cannot resume a conversation with empty chat memory");
+        }
         // A resumed invocation continues the method that suspended: the resume method only says how the result is
         // returned (blocking or streamed) and brings the arguments that are not kept with a suspension. The tools, the
         // response format, the output guardrails and the response augmenter are the ones of the method that suspended.
@@ -296,7 +305,7 @@ public class AiServiceMethodImplementationSupport {
                 : methodCreateInfo;
         ToolApprovalSupport.ensureSameContent(methodCreateInfo, continuedMethod);
 
-        Optional<SystemMessage> systemMessage = resuming ? Optional.empty()
+        Optional<SystemMessage> systemMessage = resuming || continuing ? Optional.empty()
                 : prepareSystemMessage(methodCreateInfo, methodArgs, context, memoryId,
                         committableChatMemory, invocationContext);
 
@@ -307,7 +316,7 @@ public class AiServiceMethodImplementationSupport {
         Map<String, Object> templateVariables;
         // a small memory window can have dropped the user message of a resumed conversation
         boolean userMessageDropped = false;
-        if (resuming) {
+        if (resuming || continuing) {
             // a resume has no user message of its own: the invocation continues with the one of the suspended method
             userMessage = UserMessage.findLast(committableChatMemory.messages()).orElse(null);
             if (userMessage == null) {
@@ -348,7 +357,7 @@ public class AiServiceMethodImplementationSupport {
                             .build());
         }
 
-        boolean needsMemorySeed = !resuming && needsMemorySeed(context, memoryId); // we need to know figure this out before we add
+        boolean needsMemorySeed = !resuming && !continuing && needsMemorySeed(context, memoryId); // we need to know figure this out before we add
         // the system and user message
 
         boolean hasMethodSpecificTools = continuedMethod.getToolClassInfo() != null
@@ -428,7 +437,7 @@ public class AiServiceMethodImplementationSupport {
         }
 
         AugmentationResult augmentationResult = null;
-        if (context.retrievalAugmentor != null && !resuming) {
+        if (context.retrievalAugmentor != null && !resuming && !continuing) {
             Metadata metadata = Metadata.builder()
                     .chatMessage(userMessage)
                     .systemMessage(systemMessage.orElse(null))
@@ -462,13 +471,13 @@ public class AiServiceMethodImplementationSupport {
                 .build();
         var outputGuardrailParams = guardrailParams.toBuilder().chatMemory(committableChatMemory).build();
 
-        if (!resuming) {
+        if (!resuming && !continuing) {
             userMessage = GuardrailsSupport.executeInputGuardrails(guardrailService, userMessage, methodCreateInfo,
                     guardrailParams);
         }
 
         List<ChatMessage> messagesToSend;
-        if (resuming) {
+        if (resuming || continuing) {
             messagesToSend = committableChatMemory.messages();
         } else if (context.hasChatMemory()) {
             // with storeRetrievedContentInChatMemory(false) the memory keeps the user message as it was before RAG

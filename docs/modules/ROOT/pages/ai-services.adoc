@@ -364,6 +364,70 @@ To customize the memory provider, you can specify a custom class implementing `C
 
 See the xref:messages-and-memory.adoc[Messages and Memory] reference for detailed customization.
 
+=== Continuing a conversation after an external event
+
+Use `@ResumeConversation` when an application has already stored the input for the next model call.
+For example, a booking application can ask an AI service to summarize a conversation and send the summary to another API when the user clicks *Accept*.
+
+[source,java]
+----
+@RegisterAiService(tools = BookingTools.class)
+public interface BookingAssistant {
+
+    String chat(@MemoryId String conversationId, @UserMessage String message);
+
+    @ResumeConversation
+    String resume(@MemoryId String conversationId);
+}
+----
+
+Suppose the application has recorded the following messages for a booking.
+The approval tool has already returned its result.
+
+.Chat memory before the click
+[source,text]
+----
+UserMessage:
+Book me a flight to London.
+
+AiMessage:
+Call requestApproval(), id: 123
+
+ToolExecutionResultMessage:
+Approved, id: 123
+----
+
+An external API appends the click event as a `UserMessage` to the same conversation.
+
+.Chat memory after the click
+[source,text]
+----
+UserMessage:
+Book me a flight to London.
+
+AiMessage:
+Call requestApproval(), id: 123
+
+ToolExecutionResultMessage:
+Approved, id: 123
+
+UserMessage:
+<event type="ui-click">
+User clicked the "Accept" button.
+</event>
+----
+
+Once the event is visible in the AI service's chat memory, call `assistant.resume(conversationId)`.
+The model receives the event once and can use a tool from `BookingTools` to send the summary.
+Passing the event to `chat` would append it a second time.
+Use a method that takes a `ToolApprovalResponse` when an invocation is still waiting for a tool approval decision.
+
+The resume method requires non-empty chat memory and cannot declare a user message.
+The application must supply a message sequence accepted by the model provider.
+The service skips retrieval augmentation and input guardrails for this invocation.
+Validate external input before storing it.
+Tool execution, output guardrails and memory updates follow the usual AI service behavior.
+
 == LLM Response Mapping
 
 AI Services map LLM responses to method return types:
