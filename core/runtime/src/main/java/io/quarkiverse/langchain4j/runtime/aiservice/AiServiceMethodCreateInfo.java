@@ -36,6 +36,7 @@ public final class AiServiceMethodCreateInfo {
     private final Optional<Integer> memoryIdParamPosition;
     private final Optional<String> sharedMemoryName;
     private final boolean requiresModeration;
+    private final boolean resumeConversation;
     private final String returnTypeSignature; // transient so bytecode recording ignores it
     private final Optional<Integer> overrideChatModelParamPosition;
     private final Optional<Integer> chatRequestParametersParamPosition;
@@ -79,6 +80,7 @@ public final class AiServiceMethodCreateInfo {
             Optional<Integer> memoryIdParamPosition,
             Optional<String> sharedMemoryName,
             boolean requiresModeration,
+            boolean resumeConversation,
             String returnTypeSignature,
             Optional<Integer> overrideChatModelParamPosition,
             Optional<Integer> chatRequestParametersParamPosition,
@@ -103,6 +105,7 @@ public final class AiServiceMethodCreateInfo {
         this.memoryIdParamPosition = memoryIdParamPosition;
         this.sharedMemoryName = sharedMemoryName;
         this.requiresModeration = requiresModeration;
+        this.resumeConversation = resumeConversation;
         this.returnTypeSignature = returnTypeSignature;
         this.overrideChatModelParamPosition = overrideChatModelParamPosition;
         this.chatRequestParametersParamPosition = chatRequestParametersParamPosition;
@@ -165,6 +168,10 @@ public final class AiServiceMethodCreateInfo {
 
     public boolean isRequiresModeration() {
         return requiresModeration;
+    }
+
+    public boolean isResumeConversation() {
+        return resumeConversation;
     }
 
     public String getReturnTypeSignature() {
