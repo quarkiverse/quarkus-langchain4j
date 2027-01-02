@@ -1,6 +1,7 @@
 package io.quarkiverse.langchain4j.runtime.aiservice;
 
 import java.lang.reflect.Type;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -314,19 +315,34 @@ public final class AiServiceMethodCreateInfo {
     }
 
     /**
+     * @param textParts the consecutive parts of the text, see {@link #text()}
      * @param methodParamPosition this is used to determine the position of the parameter that holds the template, and it is
      *        never set if 'text' is set
      */
-    public record TemplateInfo(Optional<String> text, Map<String, Integer> nameToParamPosition,
+    public record TemplateInfo(List<String> textParts, Map<String, Integer> nameToParamPosition,
             Optional<Integer> methodParamPosition) {
 
+        // each part is recorded as a class file constant, which holds up to 65535 bytes, and a char takes up to 3 bytes
+        private static final int MAX_TEXT_PART_LENGTH = 65535 / 3;
+
         public static TemplateInfo fromText(String text, Map<String, Integer> nameToParamPosition) {
-            return new TemplateInfo(Optional.of(text), nameToParamPosition, Optional.empty());
+            List<String> textParts = new ArrayList<>();
+            for (int start = 0; start < text.length(); start += MAX_TEXT_PART_LENGTH) {
+                textParts.add(text.substring(start, Math.min(start + MAX_TEXT_PART_LENGTH, text.length())));
+            }
+            return new TemplateInfo(textParts, nameToParamPosition, Optional.empty());
         }
 
         public static TemplateInfo fromMethodParam(Integer methodParamPosition,
                 Map<String, Integer> nameToParamPosition) {
-            return new TemplateInfo(Optional.empty(), nameToParamPosition, Optional.of(methodParamPosition));
+            return new TemplateInfo(List.of(), nameToParamPosition, Optional.of(methodParamPosition));
+        }
+
+        public Optional<String> text() {
+            if (methodParamPosition.isPresent()) {
+                return Optional.empty();
+            }
+            return Optional.of(String.join("", textParts));
         }
     }
 
@@ -478,8 +494,8 @@ public final class AiServiceMethodCreateInfo {
                     .orElse(false);
 
             Optional<Boolean> userMessage = Optional.empty();
-            if (userMessageInfo.isPresent() && userMessageInfo.get().text.isPresent()) {
-                userMessage = Optional.of(userMessageInfo.get().text.get().contains(ResponseSchemaUtil.placeholder()));
+            if (userMessageInfo.isPresent() && userMessageInfo.get().text().isPresent()) {
+                userMessage = Optional.of(userMessageInfo.get().text().get().contains(ResponseSchemaUtil.placeholder()));
             }
 
             return new ResponseSchemaInfo(enabled, systemMessage, userMessage, outputFormatInstructions,
